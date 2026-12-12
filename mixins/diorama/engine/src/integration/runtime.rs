@@ -1489,6 +1489,17 @@ pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
             .cave_layer()
             .filter(|_| s.viewing.is_none() || !fullscreen);
         let (view, gui_zoom) = if fullscreen {
+            if game.focused && matches!(s.panel, Panel::None) && !s.map.dragging {
+                let held = |action: &str| f64::from(u8::from(game.is_key_down(game.settings.keys.get(action))));
+                let dx = held("key.right") - held("key.left");
+                let dy = held("key.back") - held("key.forward");
+                if dx != 0. || dy != 0. {
+                    let step = 240. * _elapsed.as_secs_f64().min(0.05) / (s.map.zoom * dx.hypot(dy));
+                    s.map.follow = false;
+                    s.map.center.0 += dx * step;
+                    s.map.center.1 += dy * step;
+                }
+            }
             if s.map.follow && s.viewing.is_none() {
                 s.map.center = here;
             }
@@ -3016,12 +3027,24 @@ pub(super) fn screen_scroll(
 }
 
 pub(super) fn screen_key(
+    repeat: bool,
     game: &Game<'_>,
     screen: &NativeScreenView<'_>,
     key: &str,
     canceled: &mut bool,
 ) {
     if !own_screen(game, screen) {
+        return;
+    }
+    let map = game.mod_key(ID, "map").map(|v| v.0).unwrap_or_else(|| "key.keyboard.m".to_owned());
+    if key == map && key != UNBOUND && with_state_if(|s| {
+        if matches!(s.panel, Panel::Edit(..)) { return false; }
+        if !repeat {
+            s.outbox.push(Outgoing::Close);
+        }
+        true
+    }) == Some(true) {
+        *canceled = true;
         return;
     }
     let player_y = game.native_player().map_or(64.0, |p| p.y);

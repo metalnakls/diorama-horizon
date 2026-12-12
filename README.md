@@ -20,3 +20,5 @@ The current map bakes full chunks seen by the client. Shared terrain requests, s
 Waypoints appear on the map and optional minimap only. Old world overlay preferences are ignored. Death markers stay local.
 
 Show mobs defaults to off for both maps. The master Radar and item settings still apply. The mob filter leaves all permitted players visible regardless of team.
+
+The map binding opens and closes the fullscreen map. Holding it does not immediately close the map. The waypoint editor keeps typing priority. Movement bindings pan the map. Space recenters it.

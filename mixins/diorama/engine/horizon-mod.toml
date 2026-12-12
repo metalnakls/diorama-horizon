@@ -79,7 +79,7 @@ id = "screen-key"
 kind = "HEAD"
 target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_pressed_pre"
 helper = "src/integration/screen_key.rs"
-bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "key", ty = "&str", value = "key"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+bindings = [{name = "repeat", ty = "bool", value = "repeat"}, {name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "key", ty = "&str", value = "key"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
 
 [[native.mixin]]
 id = "screen-char"
