@@ -14,7 +14,7 @@ impl Hooks for Diorama {
             KeyRegistration::new("zoom_out", "key.keyboard.minus").label("diorama.key.zoom_out"),
         );
         r.register_key_mapping(
-            KeyRegistration::new("waypoint", "key.keyboard.b").label("diorama.key.waypoint"),
+            KeyRegistration::new("waypoint", "key.keyboard.j").label("diorama.key.waypoint"),
         );
         r.register_key_mapping(
             KeyRegistration::new("waypoints", "key.keyboard.u").label("diorama.key.waypoints"),

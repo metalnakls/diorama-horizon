@@ -755,7 +755,7 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
     let map = game.mod_key(ID, "map").map(|v|v.0).unwrap_or_else(||"key.keyboard.m".to_owned());
     let zoom_in = game.mod_key(ID, "zoom_in").map(|v|v.0).unwrap_or_else(||"key.keyboard.equal".to_owned());
     let zoom_out = game.mod_key(ID, "zoom_out").map(|v|v.0).unwrap_or_else(||"key.keyboard.minus".to_owned());
-    let add = game.mod_key(ID, "waypoint").map(|v|v.0).unwrap_or_else(||"key.keyboard.b".to_owned());
+    let add = game.mod_key(ID, "waypoint").map(|v|v.0).unwrap_or_else(||"key.keyboard.j".to_owned());
     let list = game.mod_key(ID, "waypoints").map(|v|v.0).unwrap_or_else(||"key.keyboard.u".to_owned());
     let toggle = game.mod_key(ID, "toggle_minimap").map(|v|v.0).unwrap_or_else(||UNBOUND.to_owned());
     let player = game.native_player();
@@ -1718,11 +1718,16 @@ fn minimap_compass(game: &Game<'_>, batch: &mut HudBatch, at: [f32; 2], size: f3
         game.native_fill(batch, back, chrome::LETTER_BOX);
         let text = l.letter.to_string();
         let rgb = l.argb & 0xFF_FFFF;
-        game.native_text(batch, &text, [l.x as f32, l.y as f32], rgb, false);
+        draw_text(game, batch, &text, [l.x as f32, l.y as f32], rgb, false);
     }
 }
 
 /// The width of a string's ink: its advance less the one-pixel gap after the last glyph.
+// Diorama uses RGB colours. Horizon requires an explicit alpha channel.
+fn draw_text(game: &Game<'_>, batch: &mut HudBatch, text: &str, at: [f32; 2], rgb: u32, shadow: bool) {
+    game.native_text(batch, text, at, 0xff00_0000 | rgb, shadow);
+}
+
 fn ink(game: &Game<'_>, text: &str) -> i32 {
     HudBatch::text_width(&game.gui.atlas, text).round() as i32 - 1
 }
@@ -1815,7 +1820,7 @@ fn draw_pin(
     let tx = pin_art::centred(x0, x1, ink(game, &label));
     let ty = pin_art::centred(y0, y1, 7);
     let rgb = if light { pin_art::INK } else { 0xFF_FFFF };
-    game.native_text(batch, &label, [ox + tx as f32, oy + ty as f32], rgb, !light);
+    draw_text(game, batch, &label, [ox + tx as f32, oy + ty as f32], rgb, !light);
 }
 
 /// How far above or below the player the radar looks, in blocks.
@@ -1917,8 +1922,8 @@ fn draw_blips(
             game.native_fill(batch, [cx - 1.0, base, 3.0, 1.0], 0xFFFF_FFFF);
         }
         if names && let Some(name) = &entities[b.index].name {
-            game.native_text(
-                batch,
+            draw_text(
+                game, batch,
                 name,
                 [x0 + s + 3.0, y0 + s / 2.0 - 4.0],
                 0xFFFFFF,
@@ -2049,7 +2054,7 @@ fn world_pins(
             [at[0] - tw / 2.0 - 2.0, ty - 1.0, tw + 4.0, 10.0],
             0x8000_0000,
         );
-        game.native_text(batch, &text, [at[0] - tw / 2.0, ty], 0xFFFFFF, false);
+        draw_text(game, batch, &text, [at[0] - tw / 2.0, ty], 0xFFFFFF, false);
     }
 }
 
@@ -2205,7 +2210,7 @@ pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) 
     for (i, text) in lines.iter().enumerate() {
         let w = HudBatch::text_width(&game.gui.atlas, text);
         let ty = top + 10.0 * i as f32;
-        game.native_text(batch, text, [x + (size - w) / 2.0, ty], 0xFFFFFF, true);
+        draw_text(game, batch, text, [x + (size - w) / 2.0, ty], 0xFFFFFF, true);
     }
 }
 
@@ -2325,8 +2330,8 @@ fn button(game: &Game<'_>, batch: &mut HudBatch, r: Rect, label: &str, mouse: [f
     };
     game.native_fill(batch, r, bg);
     let tw = HudBatch::text_width(&game.gui.atlas, label);
-    game.native_text(
-        batch,
+    draw_text(
+        game, batch,
         label,
         [r[0] + (r[2] - tw) / 2.0, r[1] + (r[3] - 8.0) / 2.0],
         0xFFFFFF,
@@ -2387,7 +2392,7 @@ fn draw_list(
 ) {
     let l = wui::list_layout(size, order, scroll);
     panel(game, batch, l.panel);
-    game.native_text(batch, "Waypoints", l.title, 0xFFFFFF, true);
+    draw_text(game, batch, "Waypoints", l.title, 0xFFFFFF, true);
     if !order.is_empty() {
         let range = format!(
             "{}-{} of {}",
@@ -2396,8 +2401,8 @@ fn draw_list(
             order.len()
         );
         let tw = HudBatch::text_width(&game.gui.atlas, &range);
-        game.native_text(
-            batch,
+        draw_text(
+            game, batch,
             &range,
             [l.panel[0] + l.panel[2] - 8.0 - tw, l.title[1]],
             0x9098A0,
@@ -2405,8 +2410,8 @@ fn draw_list(
         );
     } else {
         let empty = "None yet: B adds one where you stand.";
-        game.native_text(
-            batch,
+        draw_text(
+            game, batch,
             empty,
             [l.panel[0] + 8.0, l.panel[1] + 25.0],
             0xA0A8B0,
@@ -2425,22 +2430,22 @@ fn draw_list(
             (alpha << 24) | (w.color & 0xFF_FFFF),
         );
         let rgb = if w.visible { 0xFFFFFF } else { 0x80868C };
-        game.native_text(batch, &w.label(), [row[0] + 15.0, row[1] + 3.0], rgb, true);
+        draw_text(game, batch, &w.label(), [row[0] + 15.0, row[1] + 3.0], rgb, true);
         let info = if w.dimension == dimension {
             player.map_or(String::new(), |p| format!("{:.0} m", w.distance_to(p)))
         } else {
             dimension_name(&w.dimension)
         };
         let iw = HudBatch::text_width(&game.gui.atlas, &info);
-        game.native_text(
-            batch,
+        draw_text(
+            game, batch,
             &info,
             [row[0] + row[2] - 3.0 - iw, row[1] + 3.0],
             0x9098A0,
             false,
         );
         let name = fit(game, &w.name, row[2] - 48.0 - iw - 8.0, true);
-        game.native_text(batch, &name, [row[0] + 44.0, row[1] + 3.0], rgb, false);
+        draw_text(game, batch, &name, [row[0] + 44.0, row[1] + 3.0], rgb, false);
         button(
             game,
             batch,
@@ -2463,10 +2468,10 @@ fn draw_editor(
 ) {
     let e = wui::editor_layout(size);
     panel(game, batch, e.panel);
-    game.native_text(batch, "Edit waypoint", e.title, 0xFFFFFF, true);
+    draw_text(game, batch, "Edit waypoint", e.title, 0xFFFFFF, true);
     for i in 0..wui::FIELDS.len() {
         let r = e.fields[i];
-        game.native_text(batch, wui::FIELDS[i], e.labels[i], 0xA0A8B0, false);
+        draw_text(game, batch, wui::FIELDS[i], e.labels[i], 0xA0A8B0, false);
         let edge = if f.focus == i {
             0xFFE0_E4E8
         } else {
@@ -2482,7 +2487,7 @@ fn draw_editor(
         if f.focus == i && blink {
             text.push('_');
         }
-        game.native_text(batch, &text, [r[0] + 3.0, r[1] + 3.0], 0xFFFFFF, false);
+        draw_text(game, batch, &text, [r[0] + 3.0, r[1] + 3.0], 0xFFFFFF, false);
     }
     for (i, r) in e.swatches.iter().enumerate() {
         let c = wui::swatch(i);
@@ -2504,7 +2509,7 @@ fn draw_editor(
         button(game, batch, r, b.label(f.visible), mouse);
     }
     if let Some(error) = f.error {
-        game.native_text(batch, error, e.error, 0xFF5555, false);
+        draw_text(game, batch, error, e.error, 0xFF5555, false);
     }
 }
 
@@ -2577,8 +2582,8 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
     };
     let Some(shown) = shown else {
         let msg = "Diorama is getting the map ready...";
-        game.native_text(
-            batch,
+        draw_text(
+            game, batch,
             msg,
             [(w - HudBatch::text_width(&game.gui.atlas, msg)) / 2.0, h / 2.0],
             0xFFFFFF,
@@ -2660,7 +2665,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
             let tw = HudBatch::text_width(&game.gui.atlas, &name);
             let (tx, ty) = (at[0] - tw / 2.0, at[1] + pin_art::SHADOW as f32 + 1.0);
             game.native_fill(batch, [tx - 2.0, ty - 1.0, tw + 4.0, 10.0], 0xA000_0000);
-            game.native_text(batch, &name, [tx, ty], 0xFFFFFF, false);
+            draw_text(game, batch, &name, [tx, ty], 0xFFFFFF, false);
         }
     }
     if let (Some(p), Some(proj), None) = (player.as_ref(), projection, &viewing) {
@@ -2687,7 +2692,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
     }
     lines.push(format!("Zoom {:.2} px per block", map.zoom));
     for (i, line) in lines.iter().enumerate() {
-        game.native_text(batch, line, [6.0, 6.0 + 10.0 * i as f32], 0xFFFFFF, true);
+        draw_text(game, batch, line, [6.0, 6.0 + 10.0 * i as f32], 0xFFFFFF, true);
     }
     let size = [w, h];
     let list_key = game.mod_key(ID, "waypoints").map(|v|v.0).unwrap_or_else(||"key.keyboard.u".to_owned());
@@ -2710,8 +2715,8 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         for (i, line) in help.iter().enumerate() {
             let line = fit(game, line, w - 12.0, true);
             let y = h - 12.0 - 10.0 * (help.len() - 1 - i) as f32;
-            game.native_text(
-                batch,
+            draw_text(
+                game, batch,
                 &line,
                 [(w - HudBatch::text_width(&game.gui.atlas, &line)) / 2.0, y],
                 0xC8C8C8,
@@ -2745,7 +2750,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
             [at[0] - 4.0, at[1] - 3.0, tw + 8.0, 14.0],
             0xC000_0000,
         );
-        game.native_text(batch, &toast, at, 0xFFFFFF, false);
+        draw_text(game, batch, &toast, at, 0xFFFFFF, false);
     }
 }
 
