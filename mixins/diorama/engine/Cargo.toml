@@ -9,4 +9,4 @@ description = "Diorama's tilted map engine: tile baker, tile store and composito
 # Only crates in Horizon's Cargo.lock, by version requirement.
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
-lz4_flex = "=0.14.0"
+lz4_flex = "=0.14.2"
