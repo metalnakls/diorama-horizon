@@ -27,7 +27,7 @@ use diorama_engine::waypoint_ui::{self as wui, Button, EditorHit, Form, ListHit,
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
 use horizon_client::hud::HudBatch;
-use mod_api::{Camera as NativeCamera, ScreenView as NativeScreenView};
+use mod_api::ScreenView as NativeScreenView;
 use horizon_client::text::{ClickEvent, Style, Text};
 use horizon_world::registry::BlockStateId;
 use std::cell::RefCell;
@@ -205,8 +205,6 @@ pub(super) struct Settings {
     pub pins: bool,
     /// A pin where the player dies.
     pub deaths: bool,
-    /// Waypoints floating in the world.
-    pub world_pins: bool,
     /// Players and mobs on the maps.
     pub radar: bool,
     /// Dropped items on the maps too.
@@ -241,7 +239,6 @@ impl Default for Settings {
             coordinates: true,
             pins: true,
             deaths: true,
-            world_pins: true,
             radar: true,
             radar_items: true,
             biome: true,
@@ -284,7 +281,6 @@ impl Settings {
             coordinates: flag("coordinates", d.coordinates),
             pins: flag("pins", d.pins),
             deaths: flag("deaths", d.deaths),
-            world_pins: flag("world_pins", d.world_pins),
             radar: flag("radar", d.radar),
             radar_items: flag("radar_items", d.radar_items),
             biome: flag("biome", d.biome),
@@ -335,7 +331,6 @@ impl Settings {
             ("coordinates", self.coordinates.to_string()),
             ("pins", self.pins.to_string()),
             ("deaths", self.deaths.to_string()),
-            ("world_pins", self.world_pins.to_string()),
             ("radar", self.radar.to_string()),
             ("radar_items", self.radar_items.to_string()),
             ("biome", self.biome.to_string()),
@@ -372,7 +367,6 @@ impl Settings {
             format!("Coordinates: {}", on(self.coordinates)),
             format!("Waypoints on minimap: {}", on(self.pins)),
             format!("Death pins: {}", on(self.deaths)),
-            format!("Waypoints in the world: {}", on(self.world_pins)),
             format!("Radar: {}", on(self.radar)),
             format!("Radar items: {}", on(self.radar_items)),
             format!("Biome: {}", on(self.biome)),
@@ -420,18 +414,17 @@ impl Settings {
             7 => self.coordinates = !self.coordinates,
             8 => self.pins = !self.pins,
             9 => self.deaths = !self.deaths,
-            10 => self.world_pins = !self.world_pins,
-            11 => self.radar = !self.radar,
-            12 => self.radar_items = !self.radar_items,
-            13 => self.biome = !self.biome,
-            14 => self.clock = !self.clock,
-            15 => self.grid = !self.grid,
-            16 => self.opacity = cycle(&OPACITIES, self.opacity),
-            17 => self.frame = cycle(&Frame::ALL, self.frame),
-            18 => self.compass = !self.compass,
-            19 => self.day_night = cycle(&DayNight::ALL, self.day_night),
-            20 => self.arrow_colour = (self.arrow_colour + 1) % ARROW_COLOURS.len(),
-            21 => self.clock_format = cycle(&ClockFormat::ALL, self.clock_format),
+            10 => self.radar = !self.radar,
+            11 => self.radar_items = !self.radar_items,
+            12 => self.biome = !self.biome,
+            13 => self.clock = !self.clock,
+            14 => self.grid = !self.grid,
+            15 => self.opacity = cycle(&OPACITIES, self.opacity),
+            16 => self.frame = cycle(&Frame::ALL, self.frame),
+            17 => self.compass = !self.compass,
+            18 => self.day_night = cycle(&DayNight::ALL, self.day_night),
+            19 => self.arrow_colour = (self.arrow_colour + 1) % ARROW_COLOURS.len(),
+            20 => self.clock_format = cycle(&ClockFormat::ALL, self.clock_format),
             _ => {}
         }
     }
@@ -1969,82 +1962,6 @@ fn clock_text(format: ClockFormat, day_time: i64) -> String {
     }
 }
 
-/// Where a world point shows on screen through `camera`, in GUI pixels of a screen `size`
-/// across; none behind the camera.
-fn project(camera: &NativeCamera, p: [f64; 3], size: [f32; 2]) -> Option<[f32; 2]> {
-    let rel = [
-        (p[0] - camera.position[0]) as f32,
-        (p[1] - camera.position[1]) as f32,
-        (p[2] - camera.position[2]) as f32,
-        1.0,
-    ];
-    // Column-major 4x4 times a column vector.
-    let mul = |m: &[f32; 16], v: [f32; 4]| -> [f32; 4] {
-        std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * v[col]).sum())
-    };
-    let clip = mul(&camera.projection, mul(&camera.view, rel));
-    if clip[3] <= 1e-3 {
-        return None;
-    }
-    let (nx, ny) = (clip[0] / clip[3], clip[1] / clip[3]);
-    Some([(nx * 0.5 + 0.5) * size[0], (0.5 - ny * 0.5) * size[1]])
-}
-
-/// Waypoints floating in the world, a pin on each with its distance under it, and its name too
-/// for the one nearest the crosshair. Far ones first, so near ones are drawn over them.
-fn world_pins(
-    game: &Game<'_>,
-    batch: &mut HudBatch,
-    pins: &[(usize, Waypoint)],
-    dimension: &str,
-    size: [f32; 2],
-) {
-    let Some(camera) = game.camera() else {
-        return;
-    };
-    if camera.dimension != dimension {
-        return;
-    }
-    // A pin stands above its spot, so it is still on screen with its spot a little off it
-    // (WaypointHud.java).
-    let margin = 28.0;
-    let mut placed: Vec<(f64, [f32; 2], &Waypoint)> = pins
-        .iter()
-        .filter_map(|(_, w)| {
-            let [x, y, z] = w.point();
-            let at = project(&camera, [x, y + 1.0, z], size)?;
-            let on_screen = (-margin..size[0] + margin).contains(&at[0])
-                && (-margin..size[1] + margin).contains(&at[1]);
-            on_screen.then(|| (w.distance_to(camera.position), at, w))
-        })
-        .collect();
-    placed.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let centre = [size[0] / 2.0, size[1] / 2.0];
-    let aimed = placed
-        .iter()
-        .map(|(_, at, _)| (at[0] - centre[0]).hypot(at[1] - centre[1]))
-        .enumerate()
-        .filter(|(_, d)| *d < 20.0)
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(i, _)| i);
-    for (i, (d, at, w)) in placed.iter().enumerate() {
-        draw_pin(game, batch, w, *at, pin_art::LARGE, None);
-        let text = if Some(i) == aimed {
-            format!("{} ({d:.0} m)", w.name)
-        } else {
-            format!("{d:.0} m")
-        };
-        let tw = HudBatch::text_width(&game.gui.atlas, &text);
-        let ty = at[1] + 1.0 + pin_art::SHADOW as f32;
-        game.native_fill(
-            batch,
-            [at[0] - tw / 2.0 - 2.0, ty - 1.0, tw + 4.0, 10.0],
-            0x8000_0000,
-        );
-        draw_text(game, batch, &text, [at[0] - tw / 2.0, ty], 0xFFFFFF, false);
-    }
-}
-
 /// The minimap in its corner of the HUD.
 pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
     if !game.on(ID) || !visible(game.dim.id()) || game.mod_screen() == Some(ID) {
@@ -2053,15 +1970,6 @@ pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) 
     let Some(player) = game.native_player() else {
         return;
     };
-    let world = with_state(game, |s| {
-        s.settings
-            .world_pins
-            .then(|| (s.pins(), s.dimension.clone()))
-    });
-    if let Some((pins, dimension)) = world {
-        let size = [batch.width, batch.height];
-        world_pins(game, batch, &pins, &dimension, size);
-    }
     let shown = with_state(game, |s| {
         let sh = s.shown.filter(|sh| !sh.fullscreen && s.settings.minimap)?;
         Some((
@@ -3298,7 +3206,7 @@ mod tests {
     fn settings_round_trip() {
         let mut s = Settings::read(|_| None);
         assert_eq!(s, Settings::default());
-        for i in 0..22 {
+        for i in 0..21 {
             s.click(i);
         }
         let stored = s.stored();
@@ -3309,11 +3217,11 @@ mod tests {
                 .map(|(_, v)| v.clone())
         });
         assert_eq!(back, s);
-        assert_eq!(s.labels().len(), 22);
-        assert_eq!(s.stored().len(), 22);
+        assert_eq!(s.labels().len(), 21);
+        assert_eq!(s.stored().len(), 21);
         // Every choice of each new setting comes back as it went.
         for _ in 0..8 {
-            for i in 16..22 {
+            for i in 15..21 {
                 s.click(i);
             }
             let stored = s.stored();
