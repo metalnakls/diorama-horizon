@@ -737,7 +737,7 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
     if !pressed || !game.on(ID) || !game.playing() || !visible(game.dim.id()) {
         return;
     }
-    let map = game.mod_key(ID, "map").map(|v|v.0).unwrap_or_else(||"key.keyboard.m".to_owned());
+    let map = game.mod_key(ID, "map").map(|v|v.0).unwrap_or_else(||"key.keyboard.k".to_owned());
     let zoom_in = game.mod_key(ID, "zoom_in").map(|v|v.0).unwrap_or_else(||"key.keyboard.equal".to_owned());
     let zoom_out = game.mod_key(ID, "zoom_out").map(|v|v.0).unwrap_or_else(||"key.keyboard.minus".to_owned());
     let add = game.mod_key(ID, "waypoint").map(|v|v.0).unwrap_or_else(||"key.keyboard.j".to_owned());
@@ -3036,7 +3036,7 @@ pub(super) fn screen_key(
     if !own_screen(game, screen) {
         return;
     }
-    let map = game.mod_key(ID, "map").map(|v| v.0).unwrap_or_else(|| "key.keyboard.m".to_owned());
+    let map = game.mod_key(ID, "map").map(|v| v.0).unwrap_or_else(|| "key.keyboard.k".to_owned());
     if key == map && key != UNBOUND && with_state_if(|s| {
         if matches!(s.panel, Panel::Edit(..)) { return false; }
         if !repeat {
@@ -3165,6 +3165,27 @@ pub(super) fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
             s.open_map = true;
         });
         None
+    } else if let Some(raw) = command.strip_prefix("diorama waypoint edit ") {
+        // DHMaps supplies the original file index plus creation time. Never
+        // open a different pin if the file changed during the handoff.
+        let dim = game.dim.id().to_owned();
+        with_state(game, |s| {
+            let target = raw.split_once(' ').and_then(|(i, stamp)| {
+                let index = i.parse::<usize>().ok()?;
+                let w = s.waypoints.as_ref()?.all().get(index)?;
+                if w.created != stamp.parse::<u64>().ok()? || w.dimension != dim {
+                    return None;
+                }
+                editor(s, index)
+            });
+            if let Some(panel) = target {
+                s.panel = panel;
+                s.open_map = true;
+                None
+            } else {
+                Some("Waypoint changed. Reopen the map.".to_string())
+            }
+        })
     } else if let Some(shared) = share::parse_add_command(command) {
         with_state(game, |s| Some(s.add_waypoint(shared.waypoint(player_y))))
     } else {

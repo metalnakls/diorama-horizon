@@ -15,7 +15,7 @@ impl Hooks for Diorama {
             let _ = r.register_setting(spec);
         }
         r.register_key_mapping(
-            KeyRegistration::new("map", "key.keyboard.m").label("diorama.key.map"),
+            KeyRegistration::new("map", "key.keyboard.k").label("diorama.key.map"),
         );
         r.register_key_mapping(
             KeyRegistration::new("zoom_in", "key.keyboard.equal").label("diorama.key.zoom_in"),
