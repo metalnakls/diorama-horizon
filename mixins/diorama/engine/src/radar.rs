@@ -20,6 +20,14 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub fn enabled(self, mobs: bool, items: bool) -> bool {
+        match self {
+            Self::Player => true,
+            Self::Item => items,
+            _ => mobs,
+        }
+    }
+
     /// 0xAARRGGBB.
     pub fn color(self) -> u32 {
         match self {
@@ -141,6 +149,18 @@ mod tests {
     use crate::projection::Facing;
     use crate::tile::TileKey;
 
+    #[test]
+    fn independent_filters() {
+        for mobs in [false, true] {
+            for items in [false, true] {
+                assert!(Kind::Player.enabled(mobs, items));
+                assert_eq!(Kind::Item.enabled(mobs, items), items);
+                for k in [Kind::Hostile, Kind::Neutral, Kind::Passive] {
+                    assert_eq!(k.enabled(mobs, items), mobs);
+                }
+            }
+        }
+    }
     #[test]
     fn kinds() {
         assert_eq!(kind("minecraft:zombie", "monster"), Some(Kind::Hostile));

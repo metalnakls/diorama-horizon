@@ -18,3 +18,5 @@ The join and packet hooks in `src/integration` announce `diorama:share` only in 
 The current map bakes full chunks seen by the client. Shared terrain requests, shared drawings and importing a Distant Horizons database are still pending. A cave fog restriction selects the surface view until the exploration mask is supported.
 
 Waypoints appear on the map and optional minimap only. Old world overlay preferences are ignored. Death markers stay local.
+
+Show mobs defaults to off for both maps. The master Radar and item settings still apply. The mob filter leaves all permitted players visible regardless of team.

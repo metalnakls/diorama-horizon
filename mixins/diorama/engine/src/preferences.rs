@@ -20,6 +20,7 @@ pub const FIELDS: &[(&str, usize, &[&str])] = &[
     ("coordinates", 1, &[]),
     ("pins", 1, &[]),
     ("deaths", 1, &[]),
+    ("radar_mobs", 0, &[]),
     ("radar", 1, &[]),
     ("radar_items", 1, &[]),
     ("biome", 1, &[]),
@@ -73,7 +74,7 @@ mod tests {
     use super::*;
     #[test]
     fn settings_round_trip() {
-        assert_eq!(FIELDS.len(), 21);
+        assert_eq!(FIELDS.len(), 22);
         for &(key, default, options) in FIELDS {
             assert_eq!(FIELDS.iter().filter(|row| row.0 == key).count(), 1);
             if options.is_empty() {

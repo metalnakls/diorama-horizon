@@ -41,6 +41,7 @@
   "diorama.setting.coordinates": "Coordinates",
   "diorama.setting.pins": "Minimap waypoints",
   "diorama.setting.deaths": "Death markers",
+  "diorama.setting.radar_mobs": "Show mobs",
   "diorama.setting.radar": "Radar",
   "diorama.setting.radar_items": "Dropped items on radar",
   "diorama.setting.biome": "Biome",

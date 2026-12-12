@@ -205,6 +205,8 @@ pub(super) struct Settings {
     pub pins: bool,
     /// A pin where the player dies.
     pub deaths: bool,
+    /// Non-player creatures on both radar views.
+    pub radar_mobs: bool,
     /// Players and mobs on the maps.
     pub radar: bool,
     /// Dropped items on the maps too.
@@ -239,6 +241,7 @@ impl Default for Settings {
             coordinates: true,
             pins: true,
             deaths: true,
+            radar_mobs: false,
             radar: true,
             radar_items: true,
             biome: true,
@@ -281,6 +284,7 @@ impl Settings {
             coordinates: flag("coordinates", d.coordinates),
             pins: flag("pins", d.pins),
             deaths: flag("deaths", d.deaths),
+            radar_mobs: flag("radar_mobs", d.radar_mobs),
             radar: flag("radar", d.radar),
             radar_items: flag("radar_items", d.radar_items),
             biome: flag("biome", d.biome),
@@ -331,6 +335,7 @@ impl Settings {
             ("coordinates", self.coordinates.to_string()),
             ("pins", self.pins.to_string()),
             ("deaths", self.deaths.to_string()),
+            ("radar_mobs", self.radar_mobs.to_string()),
             ("radar", self.radar.to_string()),
             ("radar_items", self.radar_items.to_string()),
             ("biome", self.biome.to_string()),
@@ -367,6 +372,7 @@ impl Settings {
             format!("Coordinates: {}", on(self.coordinates)),
             format!("Waypoints on minimap: {}", on(self.pins)),
             format!("Death pins: {}", on(self.deaths)),
+            format!("Show mobs: {}", on(self.radar_mobs)),
             format!("Radar: {}", on(self.radar)),
             format!("Radar items: {}", on(self.radar_items)),
             format!("Biome: {}", on(self.biome)),
@@ -414,17 +420,18 @@ impl Settings {
             7 => self.coordinates = !self.coordinates,
             8 => self.pins = !self.pins,
             9 => self.deaths = !self.deaths,
-            10 => self.radar = !self.radar,
-            11 => self.radar_items = !self.radar_items,
-            12 => self.biome = !self.biome,
-            13 => self.clock = !self.clock,
-            14 => self.grid = !self.grid,
-            15 => self.opacity = cycle(&OPACITIES, self.opacity),
-            16 => self.frame = cycle(&Frame::ALL, self.frame),
-            17 => self.compass = !self.compass,
-            18 => self.day_night = cycle(&DayNight::ALL, self.day_night),
-            19 => self.arrow_colour = (self.arrow_colour + 1) % ARROW_COLOURS.len(),
-            20 => self.clock_format = cycle(&ClockFormat::ALL, self.clock_format),
+            10 => self.radar_mobs = !self.radar_mobs,
+            11 => self.radar = !self.radar,
+            12 => self.radar_items = !self.radar_items,
+            13 => self.biome = !self.biome,
+            14 => self.clock = !self.clock,
+            15 => self.grid = !self.grid,
+            16 => self.opacity = cycle(&OPACITIES, self.opacity),
+            17 => self.frame = cycle(&Frame::ALL, self.frame),
+            18 => self.compass = !self.compass,
+            19 => self.day_night = cycle(&DayNight::ALL, self.day_night),
+            20 => self.arrow_colour = (self.arrow_colour + 1) % ARROW_COLOURS.len(),
+            21 => self.clock_format = cycle(&ClockFormat::ALL, self.clock_format),
             _ => {}
         }
     }
@@ -1808,7 +1815,7 @@ const RADAR_RANGE: f64 = 32.0;
 
 /// The players, mobs and dropped items the radar shows: all but the player and what can't be
 /// seen.
-fn radar_entities(game: &Game<'_>, items: bool, me: [f64; 3]) -> Vec<radar::Entity> {
+fn radar_entities(game: &Game<'_>, mobs: bool, items: bool, me: [f64; 3]) -> Vec<radar::Entity> {
     if PEER.with_borrow(|p| p.restrictions.no_radar) { return Vec::new(); }
     let mut out: Vec<radar::Entity> = game
         .mobs
@@ -1819,6 +1826,7 @@ fn radar_entities(game: &Game<'_>, items: bool, me: [f64; 3]) -> Vec<radar::Enti
         .filter_map(|m| {
             let kind = radar::kind(&m.kind.id, &m.kind.category)?;
             let pos = [m.position.x, m.position.y, m.position.z];
+            if !kind.enabled(mobs, items) { return None; }
             let player = kind == radar::Kind::Player;
             if player
                 && (pos[0] - me[0]).hypot(pos[2] - me[2]) < 0.3
@@ -2030,7 +2038,7 @@ pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) 
     }
     let per_px = img[0] / size;
     if settings.radar {
-        let entities = radar_entities(game, settings.radar_items, here);
+        let entities = radar_entities(game, settings.radar_mobs, settings.radar_items, here);
         let blips = radar::place(
             &shown.view,
             &projection,
@@ -2512,7 +2520,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
             }
         }
         if settings.radar && viewing.is_none() {
-            let entities = radar_entities(game, settings.radar_items, [p.x, p.y, p.z]);
+            let entities = radar_entities(game, settings.radar_mobs, settings.radar_items, [p.x, p.y, p.z]);
             let blips = radar::place(
                 &shown.view,
                 &proj,
@@ -3206,7 +3214,7 @@ mod tests {
     fn settings_round_trip() {
         let mut s = Settings::read(|_| None);
         assert_eq!(s, Settings::default());
-        for i in 0..21 {
+        for i in 0..22 {
             s.click(i);
         }
         let stored = s.stored();
@@ -3217,11 +3225,11 @@ mod tests {
                 .map(|(_, v)| v.clone())
         });
         assert_eq!(back, s);
-        assert_eq!(s.labels().len(), 21);
-        assert_eq!(s.stored().len(), 21);
+        assert_eq!(s.labels().len(), 22);
+        assert_eq!(s.stored().len(), 22);
         // Every choice of each new setting comes back as it went.
         for _ in 0..8 {
-            for i in 15..21 {
+            for i in 16..22 {
                 s.click(i);
             }
             let stored = s.stored();
