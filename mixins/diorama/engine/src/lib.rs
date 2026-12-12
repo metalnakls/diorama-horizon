@@ -17,6 +17,7 @@ pub mod map_ui;
 // The upstream context menu draft is not yet connected to the screen.
 pub mod night;
 pub mod pin_art;
+pub mod preferences;
 pub mod projection;
 pub mod radar;
 pub mod reader;

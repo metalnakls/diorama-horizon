@@ -129,3 +129,10 @@ kind = "HEAD"
 target = "horizon_client::game::remote::Game<'_>::apply_packet"
 helper = "src/integration/packet.rs"
 bindings = [{name = "game", ty = "&Game<'_>", value = "self"}, {name = "packet", ty = "&horizon_protocol::packets::play::Clientbound", value = "&packet"}]
+
+[[native.mixin]]
+id = "settings"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_setting_changed"
+helper = "src/integration/settings.rs"
+bindings = [{name="game", ty="&crate::game::Game<'_>", value="&*self"}, {name="mod_id", ty="&str", value="mod_id"}]

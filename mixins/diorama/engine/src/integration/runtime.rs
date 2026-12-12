@@ -699,7 +699,7 @@ fn with_state<R>(game: &Game<'_>, f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let state =
-            s.get_or_insert_with(|| State::new(Settings::read(|k| game.setting(ID, k))));
+            s.get_or_insert_with(|| State::new(read_settings(game)));
         f(state)
     })
 }
@@ -712,37 +712,22 @@ fn with_state_if<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 // ---------------------------------------------------------------------------------------------
 // Options > Mods
 
-pub(super) fn settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
-    if mod_id != ID {
-        return;
-    }
-    buttons.extend(with_state(game, |s| s.settings.labels()));
+fn read_settings(game: &Game<'_>) -> Settings {
+    Settings::read(|k| diorama_engine::preferences::decode(k, game.setting(ID,k)?))
 }
 
-pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
-    if mod_id != ID {
-        return;
-    }
-    let (stored, restart) = with_state(game, |s| {
-        let before = s.settings;
-        s.settings.click(button);
-        if let Some(session) = s.session.as_mut() {
-            session.set_fast(s.settings.fast);
-        }
-        // Another facing is another map: its own tiles, baked again.
-        let restart = before.facing != s.settings.facing;
-        if restart {
+pub(super) fn settings_changed(game: &Game<'_>, mod_id: &str) {
+    if mod_id != ID { return; }
+    let next = read_settings(game);
+    with_state_if(|s| {
+        if s.settings.facing != next.facing {
             s.end_session();
+        } else if let Some(session) = s.session.as_mut() {
+            session.set_fast(next.fast);
         }
+        s.settings = next;
         s.shown = None;
-        (s.settings.stored(), restart)
     });
-    for (k, v) in stored {
-        game.set_setting(ID, k, &v);
-    }
-    if restart {
-        log::info!("Diorama: map turned; baking it again from this side");
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -805,7 +790,9 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
     });
     if let Some(stored) = stored {
         for (k, v) in stored {
-            game.set_setting(ID, k, &v);
+            if let Some(raw) = diorama_engine::preferences::encode(k, &v) {
+                game.set_setting(ID, k, &raw);
+            }
         }
     }
     open_map_if_asked(game);
