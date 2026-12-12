@@ -33,3 +33,5 @@ pub mod worldkey;
 
 #[cfg(not(any(test, feature = "standalone")))]
 include!("entry.rs");
+
+pub mod server;

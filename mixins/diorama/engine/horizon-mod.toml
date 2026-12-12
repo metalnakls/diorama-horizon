@@ -115,3 +115,17 @@ kind = "HEAD"
 target = "horizon_client::game::native_hooks::base::Game<'_>::native_client_resources_reloaded"
 helper = "src/integration/reloaded.rs"
 bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}]
+
+[[native.mixin]]
+id = "joined"
+kind = "HEAD"
+target = "horizon_client::game::extras::reconnect::Game<'_>::extras_joined"
+helper = "src/integration/joined.rs"
+bindings = [{name = "game", ty = "&Game<'_>", value = "self"}]
+
+[[native.mixin]]
+id = "packet"
+kind = "HEAD"
+target = "horizon_client::game::remote::Game<'_>::apply_packet"
+helper = "src/integration/packet.rs"
+bindings = [{name = "game", ty = "&Game<'_>", value = "self"}, {name = "packet", ty = "&horizon_protocol::packets::play::Clientbound", value = "&packet"}]

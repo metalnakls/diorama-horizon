@@ -37,6 +37,39 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use diorama_engine::server;
+thread_local! {
+    static PEER: RefCell<server::Session> = RefCell::new(server::Session::default());
+}
+
+pub(super) fn joined(game: &Game<'_>) {
+    PEER.replace(server::Session::default());
+    if game.on(ID) && game.remote.is_some() && game.integrated.is_none() {
+        game.send(horizon_protocol::packets::play::Serverbound::CustomPayload(
+            horizon_protocol::packets::custom_payload::CustomPayload {
+                channel: "minecraft:register".to_owned(),
+                data: server::CHANNEL.as_bytes().to_vec(),
+            },
+        ));
+    }
+}
+
+pub(super) fn receive(data: &[u8]) {
+    PEER.with_borrow_mut(|peer| { let _ = peer.receive(data); });
+}
+
+fn visible(dimension: &str) -> bool {
+    PEER.with_borrow(|p| p.visible(dimension))
+}
+
+fn server_pins(dimension: &str, mut local: Vec<(usize,Waypoint)>) -> Vec<(usize,Waypoint)> {
+    PEER.with_borrow(|peer| {
+        local.extend(peer.pins.iter().filter(|w| w.dimension == dimension)
+            .enumerate().map(|(i,w)| (usize::MAX - i, w.clone())));
+    });
+    local
+}
+
 pub(super) const ID: &str = "diorama";
 pub(super) const VERSION: &str = "0.1.0";
 const IMAGE_SPRITE: &str = "horizon/modimage";
@@ -605,20 +638,20 @@ impl State {
     /// The waypoints shown in the dimension the fullscreen map shows.
     fn map_pins(&self) -> Vec<(usize, Waypoint)> {
         let dimension = self.map_dimension();
-        self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
+        server_pins(dimension, self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
             ws.shown_in(dimension)
                 .map(|(i, w)| (i, w.clone()))
                 .collect()
-        })
+        }))
     }
 
     /// The waypoints shown in the player's dimension, with their indices.
     fn pins(&self) -> Vec<(usize, Waypoint)> {
-        self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
+        server_pins(&self.dimension, self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
             ws.shown_in(&self.dimension)
                 .map(|(i, w)| (i, w.clone()))
                 .collect()
-        })
+        }))
     }
 
     /// Adds a waypoint; the line to tell the player.
@@ -716,7 +749,7 @@ pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
 // Keys
 
 pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
-    if !pressed || !game.on(ID) || !game.playing() {
+    if !pressed || !game.on(ID) || !game.playing() || !visible(game.dim.id()) {
         return;
     }
     let map = game.mod_key(ID, "map").map(|v|v.0).unwrap_or_else(||"key.keyboard.m".to_owned());
@@ -1043,6 +1076,10 @@ fn tick(game: &mut Game<'_>) {
                 s.underground,
                 shape.has_ceiling,
             );
+        }
+        if PEER.with_borrow(|p|p.restrictions.no_caves) {
+            s.underground = false;
+            s.map.caves = false;
         }
         let shows_caves = s.underground || s.map.caves;
         let layer = s
@@ -1430,6 +1467,11 @@ pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
     if !game.on(ID) {
         return;
     }
+    if !visible(game.dim.id()) {
+        if game.mod_screen()==Some(ID) {game.mod_screen_close(ID);}
+        with_state_if(|s| { s.outbox.clear(); if s.session.is_some(){s.end_session();} });
+        return;
+    }
     send_outbox(game);
     let due = with_state(game, |s| {
         let now = Instant::now();
@@ -1471,7 +1513,7 @@ pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
                 (f64::from(physical[1]) * fit) as usize,
             );
             let zoom = s.map.zoom * f64::from(scale) * fit;
-            let layer = if s.map.caves {
+            let layer = if s.map.caves && !PEER.with_borrow(|p| p.restrictions.no_caves) {
                 cave.unwrap_or(TileKey::SURFACE)
             } else {
                 TileKey::SURFACE
@@ -1782,6 +1824,7 @@ const RADAR_RANGE: f64 = 32.0;
 /// The players, mobs and dropped items the radar shows: all but the player and what can't be
 /// seen.
 fn radar_entities(game: &Game<'_>, items: bool, me: [f64; 3]) -> Vec<radar::Entity> {
+    if PEER.with_borrow(|p| p.restrictions.no_radar) { return Vec::new(); }
     let mut out: Vec<radar::Entity> = game
         .mobs
         .iter()
@@ -1804,6 +1847,22 @@ fn radar_entities(game: &Game<'_>, items: bool, me: [f64; 3]) -> Vec<radar::Enti
             Some(radar::Entity { kind, pos, name })
         })
         .collect();
+    if let Some(remote) = &game.remote {
+        PEER.with_borrow(|peer| {
+            if peer.players.is_empty() { return; }
+            let loaded: HashSet<_> = remote.level_players.values().copied().collect();
+            for (uuid, dimension, [x,y,z]) in &peer.players {
+                if dimension != game.dim.id() || *uuid == remote.profile || loaded.contains(uuid) {
+                    continue;
+                }
+                out.push(radar::Entity {
+                    kind: radar::Kind::Player,
+                    pos: [f64::from(*x)+0.5, f64::from(*y), f64::from(*z)+0.5],
+                    name: remote.players.get(uuid).cloned(),
+                });
+            }
+        });
+    }
     if items {
         out.extend(game.dropped.iter().map(|i| radar::Entity {
             kind: radar::Kind::Item,
@@ -1996,7 +2055,7 @@ fn world_pins(
 
 /// The minimap in its corner of the HUD.
 pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
-    if !game.on(ID) || game.mod_screen() == Some(ID) {
+    if !game.on(ID) || !visible(game.dim.id()) || game.mod_screen() == Some(ID) {
         return;
     }
     let Some(player) = game.native_player() else {
@@ -2195,6 +2254,7 @@ fn switch_dimension(s: &mut State) {
     };
     let facing = s.settings.facing;
     let mut dims = mapped_dimensions(&root, facing);
+    dims.retain(|dim|visible(dim));
     if !dims.contains(&s.dimension) {
         dims.insert(0, s.dimension.clone());
     }
@@ -2454,7 +2514,9 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         return;
     }
     let (w, h) = (batch.width, batch.height);
+    let backdrop=batch.vertices.len();
     game.native_fill(batch, [0.0, 0.0, w, h], 0xFF0E_1014);
+    batch.keep_window_space(backdrop);
     let player = game.native_player();
     let state = with_state_if(|s| {
         let shown = s.shown.filter(|sh| sh.fullscreen);
@@ -2903,6 +2965,10 @@ fn editor_button(s: &mut State, form: &mut Form, created: u64, b: Button) -> Opt
             None
         }
         Button::Teleport => {
+            if PEER.with_borrow(|p|p.restrictions.no_teleport) {
+                s.toast=Some(("Teleport disabled by server".to_owned(),Instant::now()));
+                return None;
+            }
             s.outbox.push(Outgoing::Teleport {
                 at: [edited.x, edited.y, edited.z],
                 dimension: edited.dimension,
@@ -3223,6 +3289,7 @@ pub(super) fn level_unload(_game: &mut Game<'_>, _dimension: &str) {
 }
 
 pub(super) fn disconnecting(_game: &Game<'_>) {
+    PEER.replace(server::Session::default());
     with_state_if(State::end_session);
 }
 

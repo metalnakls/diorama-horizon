@@ -112,7 +112,7 @@ pub fn place(
         .enumerate()
         .filter_map(|(index, e)| {
             let dy = e.pos[1] - player_y;
-            if dy.abs() > range {
+            if e.kind != Kind::Player && dy.abs() > range {
                 return None;
             }
             let [x, y, z] = e.pos;

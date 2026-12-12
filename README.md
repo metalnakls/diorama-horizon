@@ -10,3 +10,9 @@ View horizon launcher: https://github.com/horizon-rust/horizon
 The native package is in `mixins/diorama/engine`. Horizon loads the engine library separately from the client. The package manifest binds client events to the map in `src/integration/runtime.rs`. The engine handles chunk snapshots, tile storage, map composition and waypoints. Build from the MCR workspace with `./dev mods diorama`. Test with a disposable profile, then check M, B and U, minimap zoom, map dragging and return to gameplay. Never commit map data.
 
 Run `cargo test --locked --lib` for the standalone engine. The local port uses the working tile store from 97cfc4f while the upstream DTL2 and context menu drafts are incomplete. The SDK reads only the package manifest under `engine/`.
+
+### Java server integration
+
+The join and packet hooks in `src/integration` announce `diorama:share` only in multiplayer. `src/server.rs` reads version 2 settings, server restrictions, distant players and operator pins. The server decides which players to share. Remote positions are filtered by dimension and UUID, then replaced on each complete update and cleared on disconnect. Operators' pins remain separate from local waypoint files.
+
+The current map bakes full chunks seen by the client. Shared terrain requests, shared drawings and importing a Distant Horizons database are still pending. A cave fog restriction selects the surface view until the exploration mask is supported.
