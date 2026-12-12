@@ -27,7 +27,7 @@ use diorama_engine::waypoint_ui::{self as wui, Button, EditorHit, Form, ListHit,
 use horizon_client::extras::Corner;
 use horizon_client::extras_hud::Corners;
 use horizon_client::hud::HudBatch;
-use horizon_client::mod_api::{NativeCamera, NativeMod, NativeScreenView};
+use mod_api::{Camera as NativeCamera, ScreenView as NativeScreenView};
 use horizon_client::text::{ClickEvent, Style, Text};
 use horizon_world::registry::BlockStateId;
 use std::cell::RefCell;
@@ -666,7 +666,7 @@ fn with_state<R>(game: &Game<'_>, f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         let state =
-            s.get_or_insert_with(|| State::new(Settings::read(|k| game.native_setting(ID, k))));
+            s.get_or_insert_with(|| State::new(Settings::read(|k| game.setting(ID, k))));
         f(state)
     })
 }
@@ -678,28 +678,6 @@ fn with_state_if<R>(f: impl FnOnce(&mut State) -> R) -> Option<R> {
 
 // ---------------------------------------------------------------------------------------------
 // Options > Mods
-
-pub(super) fn list(mods: &mut Vec<NativeMod>) {
-    let key = |name: &str, label: &str, default: &str| {
-        [name.to_owned(), label.to_owned(), default.to_owned()]
-    };
-    mods.push(NativeMod {
-        id: ID.to_owned(),
-        title: format!("Diorama {VERSION}"),
-        description: "A minimap and world map that draw your world at an angle, like a little model of it on a table.".to_owned(),
-        keys: vec![
-            key("map", "Open the map", "key.keyboard.m"),
-            key("zoom_in", "Zoom the minimap in", "key.keyboard.equal"),
-            key("zoom_out", "Zoom the minimap out", "key.keyboard.minus"),
-            key("waypoint", "Add a waypoint here", "key.keyboard.b"),
-            key("waypoints", "List your waypoints", "key.keyboard.u"),
-            // Unbound until the player picks keys, as in Diorama (DioramaClient.java:42-46).
-            key("toggle_minimap", "Show or hide the minimap", UNBOUND),
-            key("enlarge_minimap", "Enlarge the minimap", UNBOUND),
-            key("map_dimension", "Toggle the map's dimension", UNBOUND),
-        ],
-    });
-}
 
 pub(super) fn settings(game: &mut Game<'_>, mod_id: &str, buttons: &mut Vec<String>) {
     if mod_id != ID {
@@ -727,7 +705,7 @@ pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
         (s.settings.stored(), restart)
     });
     for (k, v) in stored {
-        game.native_set_setting(ID, k, &v);
+        game.set_setting(ID, k, &v);
     }
     if restart {
         log::info!("Diorama: map turned; baking it again from this side");
@@ -738,15 +716,15 @@ pub(super) fn settings_click(game: &mut Game<'_>, mod_id: &str, button: usize) {
 // Keys
 
 pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
-    if !pressed || !game.native_on(ID) || !game.native_playing() {
+    if !pressed || !game.on(ID) || !game.playing() {
         return;
     }
-    let map = game.native_mod_key(ID, "map", "key.keyboard.m");
-    let zoom_in = game.native_mod_key(ID, "zoom_in", "key.keyboard.equal");
-    let zoom_out = game.native_mod_key(ID, "zoom_out", "key.keyboard.minus");
-    let add = game.native_mod_key(ID, "waypoint", "key.keyboard.b");
-    let list = game.native_mod_key(ID, "waypoints", "key.keyboard.u");
-    let toggle = game.native_mod_key(ID, "toggle_minimap", UNBOUND);
+    let map = game.mod_key(ID, "map").map(|v|v.0).unwrap_or_else(||"key.keyboard.m".to_owned());
+    let zoom_in = game.mod_key(ID, "zoom_in").map(|v|v.0).unwrap_or_else(||"key.keyboard.equal".to_owned());
+    let zoom_out = game.mod_key(ID, "zoom_out").map(|v|v.0).unwrap_or_else(||"key.keyboard.minus".to_owned());
+    let add = game.mod_key(ID, "waypoint").map(|v|v.0).unwrap_or_else(||"key.keyboard.b".to_owned());
+    let list = game.mod_key(ID, "waypoints").map(|v|v.0).unwrap_or_else(||"key.keyboard.u".to_owned());
+    let toggle = game.mod_key(ID, "toggle_minimap").map(|v|v.0).unwrap_or_else(||UNBOUND.to_owned());
     let player = game.native_player();
     if key == UNBOUND {
         return;
@@ -794,7 +772,7 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
     });
     if let Some(stored) = stored {
         for (k, v) in stored {
-            game.native_set_setting(ID, k, &v);
+            game.set_setting(ID, k, &v);
         }
     }
     open_map_if_asked(game);
@@ -803,7 +781,7 @@ pub(super) fn key(game: &mut Game<'_>, key: &str, pressed: bool) {
 /// Opens the map screen if a key or command asked for it.
 fn open_map_if_asked(game: &mut Game<'_>) {
     let open = with_state(game, |s| std::mem::take(&mut s.open_map));
-    if open && !game.native_mod_screen_open(ID) {
+    if open && !game.mod_screen_open(ID) {
         log::debug!("Diorama: the map can't open over this screen");
     }
 }
@@ -813,12 +791,12 @@ fn send_outbox(game: &mut Game<'_>) {
     let out = with_state(game, |s| std::mem::take(&mut s.outbox));
     for o in out {
         let sent = match o {
-            Outgoing::Chat(line) => game.native_send_chat(&line),
+            Outgoing::Chat(line) => game.send_chat(&line),
             Outgoing::Teleport {
                 at: [x, y, z],
                 dimension,
             } => game
-                .native_send_chat(&format!("/execute in {dimension} run tp @s {x} {y} {z}"))
+                .send_chat(&format!("/execute in {dimension} run tp @s {x} {y} {z}"))
                 .or_else(|e| {
                     // In single player there is no server connection; the game's own server
                     // runs it, for its player.
@@ -831,7 +809,7 @@ fn send_outbox(game: &mut Game<'_>) {
                     }
                 }),
             Outgoing::Close => {
-                game.native_mod_screen_close(ID);
+                game.mod_screen_close(ID);
                 Ok(())
             }
         };
@@ -861,7 +839,7 @@ fn world_key(game: &Game<'_>) -> String {
     if let Some(remote) = &game.remote {
         return format!("mp_{}", sanitize(&remote.session.address));
     }
-    match game.world_root.file_name() {
+    match game.save.root.file_name() {
         Some(name) => format!("sp_{}", sanitize(&name.to_string_lossy())),
         None => "unknown".to_owned(),
     }
@@ -921,7 +899,7 @@ fn coordinate_scale(dimension: &str) -> f64 {
 }
 
 fn tick(game: &mut Game<'_>) {
-    if !game.native_on(ID) || !game.native_window() {
+    if !game.on(ID) || !game.native_window() {
         return;
     }
     let Some(player) = game.native_player() else {
@@ -931,7 +909,7 @@ fn tick(game: &mut Game<'_>) {
     let dimension = game.dim.id().to_owned();
     let world = world_key(game);
     let key = format!("{world}/{}", sanitize(&dimension));
-    let generation = game.native_block_sprites_version();
+    let generation = game.block_sprites_version();
     let data = game.native_data_dir(ID);
     let dead = game.screen == super::Screen::Dead;
     let root = data.join("maps").join(&world);
@@ -1318,13 +1296,14 @@ fn start_looks(game: &Game<'_>, generation: u64) -> (LooksJob, Arc<HashSet<u32>>
         pre.push(input);
     }
     let context = game.pack.context.clone();
+    let layer_names = game.pack.layer_names.clone();
     let air_id = registry.default_state("minecraft:air").map_or(0, |s| s.0);
     let (tx, done) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("diorama-looks".into())
         .spawn(move || {
             let started = Instant::now();
-            let looks = colour_looks(pre, &context, water, lava, air_id);
+            let looks = colour_looks(pre, &context, &layer_names, water, lava, air_id);
             log::info!(
                 "Diorama: block colours for {} states in {:?}",
                 looks.len(),
@@ -1342,13 +1321,14 @@ fn start_looks(game: &Game<'_>, generation: u64) -> (LooksJob, Arc<HashSet<u32>>
 fn colour_looks(
     mut states: Vec<StateInput>,
     context: &horizon_client::streaming::WorkerContext,
+    names: &HashMap<u32, String>,
     water: Option<u32>,
     lava: Option<u32>,
     air: u32,
 ) -> BlockLooks {
     use horizon_client::block_sprites::Lookup;
     use horizon_client::mesher::TintSource;
-    let lookup = Lookup::new(context, u32::MAX);
+    let lookup = Lookup::new(context, u32::MAX, names);
     let pixels = context.render.pixels.get();
     let size = context.render.sprite_size as usize;
     let layer_bytes = size * size * 4;
@@ -1362,12 +1342,13 @@ fn colour_looks(
         })
     };
     let tint = |t: Option<TintSource>| -> Option<FaceTint> {
-        t.map(|t| match t {
+        Some(match t? {
             TintSource::Grass => FaceTint::Biome(TintKind::Grass),
             TintSource::Foliage => FaceTint::Biome(TintKind::Foliage),
             TintSource::DryFoliage => FaceTint::Biome(TintKind::DryFoliage),
             TintSource::Water => FaceTint::Biome(TintKind::Water),
             TintSource::Fixed(c) => FaceTint::Fixed(c & 0xFF_FFFF),
+            _ => return None,
         })
     };
     // Up, then south (north where a model has nothing south), as Diorama reads them.
@@ -1439,16 +1420,14 @@ fn colour_looks(
 /// The GUI scale and size, from the window.
 fn gui(game: &Game<'_>) -> Option<(f32, [f32; 2], [u32; 2])> {
     let [w, h] = game.native_physical_window_size()?;
-    let scale = horizon_client::hud::GUI_SCALE
-        .load(std::sync::atomic::Ordering::Relaxed)
-        .max(1) as f32;
-    Some((scale, [w as f32 / scale, h as f32 / scale], [w, h]))
+    let gui = Game::gui_metrics([w,h], game.settings.gui_scale_inputs());
+    Some((gui.scale, [gui.width,gui.height], [w,h]))
 }
 
 /// Once a frame: the world's changes at 20 a second, then bakes handed on, the view on show
 /// composed and uploaded when it changed.
 pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
-    if !game.native_on(ID) {
+    if !game.on(ID) {
         return;
     }
     send_outbox(game);
@@ -1469,7 +1448,7 @@ pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
     let Some((scale, gui_size, physical)) = gui(game) else {
         return;
     };
-    let fullscreen = game.native_mod_screen() == Some(ID);
+    let fullscreen = game.mod_screen() == Some(ID);
     let now = Instant::now();
     let upload = with_state(game, |s| {
         let settings = s.settings;
@@ -1576,7 +1555,7 @@ pub(super) fn frame(game: &mut Game<'_>, _elapsed: Duration) {
         ))
     });
     if let Some((w, h, rgba)) = upload {
-        if !game.native_mod_image(w, h, &rgba) {
+        if !game.mod_image(w, h, &rgba) {
             log::debug!("Diorama: the HUD has no room for a {w}x{h} map image");
         }
         with_state(game, |s| s.rgba = rgba);
@@ -1690,7 +1669,7 @@ fn minimap_frame(game: &Game<'_>, batch: &mut HudBatch, at: [f32; 2], size: f32,
 /// The compass letters on the minimap, each on a dark box, north in red (MinimapHud.java:267-282).
 fn minimap_compass(game: &Game<'_>, batch: &mut HudBatch, at: [f32; 2], size: f32, facing: Facing) {
     let [x, y] = at.map(|v| v.round() as i32);
-    let advance = |c: char| game.native_text_width(&c.to_string()).round() as i32;
+    let advance = |c: char| HudBatch::text_width(&game.gui.atlas, &c.to_string()).round() as i32;
     for l in chrome::compass(x, y, size.round() as i32, facing.turns(), advance) {
         let [x0, y0, x1, y1] = l.back;
         let back = [x0 as f32, y0 as f32, (x1 - x0) as f32, (y1 - y0) as f32];
@@ -1703,7 +1682,7 @@ fn minimap_compass(game: &Game<'_>, batch: &mut HudBatch, at: [f32; 2], size: f3
 
 /// The width of a string's ink: its advance less the one-pixel gap after the last glyph.
 fn ink(game: &Game<'_>, text: &str) -> i32 {
-    game.native_text_width(text).round() as i32 - 1
+    HudBatch::text_width(&game.gui.atlas, text).round() as i32 - 1
 }
 
 /// How much wider than round a waypoint's head of `head` is drawn to hold its initials; deaths
@@ -1969,7 +1948,7 @@ fn world_pins(
     dimension: &str,
     size: [f32; 2],
 ) {
-    let Some(camera) = game.native_camera() else {
+    let Some(camera) = game.camera() else {
         return;
     };
     if camera.dimension != dimension {
@@ -2004,7 +1983,7 @@ fn world_pins(
         } else {
             format!("{d:.0} m")
         };
-        let tw = game.native_text_width(&text);
+        let tw = HudBatch::text_width(&game.gui.atlas, &text);
         let ty = at[1] + 1.0 + pin_art::SHADOW as f32;
         game.native_fill(
             batch,
@@ -2016,8 +1995,8 @@ fn world_pins(
 }
 
 /// The minimap in its corner of the HUD.
-pub(super) fn hud(game: &mut Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
-    if !game.native_on(ID) || game.native_mod_screen() == Some(ID) {
+pub(super) fn hud(game: &Game<'_>, batch: &mut HudBatch, corners: &mut Corners) {
+    if !game.on(ID) || game.mod_screen() == Some(ID) {
         return;
     }
     let Some(player) = game.native_player() else {
@@ -2071,7 +2050,7 @@ pub(super) fn hud(game: &mut Game<'_>, batch: &mut HudBatch, corners: &mut Corne
         lines.push(biome);
     }
     if settings.clock
-        && let Some(clock) = game.native_clock()
+        && let Some(clock) = game.clock()
     {
         lines.push(clock_text(settings.clock_format, clock.day_time));
     }
@@ -2084,6 +2063,7 @@ pub(super) fn hud(game: &mut Game<'_>, batch: &mut HudBatch, corners: &mut Corne
         IMAGE_SPRITE,
         [0.0, 0.0, img[0], img[1]],
         [x, map_y, size, size],
+        None,
     );
     // Over the map's edge, under what's marked on it.
     if settings.frame != Frame::None {
@@ -2164,7 +2144,7 @@ pub(super) fn hud(game: &mut Game<'_>, batch: &mut HudBatch, corners: &mut Corne
     }
     let top = if corner.top() { map_y + size + 2.0 } else { y };
     for (i, text) in lines.iter().enumerate() {
-        let w = game.native_text_width(text);
+        let w = HudBatch::text_width(&game.gui.atlas, text);
         let ty = top + 10.0 * i as f32;
         game.native_text(batch, text, [x + (size - w) / 2.0, ty], 0xFFFFFF, true);
     }
@@ -2284,7 +2264,7 @@ fn button(game: &Game<'_>, batch: &mut HudBatch, r: Rect, label: &str, mouse: [f
         BUTTON_BG
     };
     game.native_fill(batch, r, bg);
-    let tw = game.native_text_width(label);
+    let tw = HudBatch::text_width(&game.gui.atlas, label);
     game.native_text(
         batch,
         label,
@@ -2296,7 +2276,7 @@ fn button(game: &Game<'_>, batch: &mut HudBatch, r: Rect, label: &str, mouse: [f
 
 /// The end of `text` that fits in `width` GUI pixels, or its start with `…` when `head`.
 fn fit(game: &Game<'_>, text: &str, width: f32, head: bool) -> String {
-    if game.native_text_width(text) <= width {
+    if HudBatch::text_width(&game.gui.atlas, text) <= width {
         return text.to_owned();
     }
     let mut chars: Vec<char> = text.chars().collect();
@@ -2304,13 +2284,13 @@ fn fit(game: &Game<'_>, text: &str, width: f32, head: bool) -> String {
         if head {
             chars.pop();
             let t: String = chars.iter().collect::<String>() + "…";
-            if game.native_text_width(&t) <= width {
+            if HudBatch::text_width(&game.gui.atlas, &t) <= width {
                 return t;
             }
         } else {
             chars.remove(0);
             let t: String = chars.iter().collect();
-            if game.native_text_width(&t) <= width {
+            if HudBatch::text_width(&game.gui.atlas, &t) <= width {
                 return t;
             }
         }
@@ -2355,7 +2335,7 @@ fn draw_list(
             l.scroll + l.rows.len(),
             order.len()
         );
-        let tw = game.native_text_width(&range);
+        let tw = HudBatch::text_width(&game.gui.atlas, &range);
         game.native_text(
             batch,
             &range,
@@ -2391,7 +2371,7 @@ fn draw_list(
         } else {
             dimension_name(&w.dimension)
         };
-        let iw = game.native_text_width(&info);
+        let iw = HudBatch::text_width(&game.gui.atlas, &info);
         game.native_text(
             batch,
             &info,
@@ -2470,7 +2450,7 @@ fn draw_editor(
 
 /// The fullscreen map, drawn over its screen.
 pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &NativeScreenView<'_>) {
-    if screen.id != "mod" || game.native_mod_screen() != Some(ID) {
+    if screen.id != "mod" || game.mod_screen() != Some(ID) {
         return;
     }
     let (w, h) = (batch.width, batch.height);
@@ -2538,7 +2518,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         game.native_text(
             batch,
             msg,
-            [(w - game.native_text_width(msg)) / 2.0, h / 2.0],
+            [(w - HudBatch::text_width(&game.gui.atlas, msg)) / 2.0, h / 2.0],
             0xFFFFFF,
             true,
         );
@@ -2550,6 +2530,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         IMAGE_SPRITE,
         [0.0, 0.0, img[0], img[1]],
         [0.0, 0.0, w, h],
+        None,
     );
     let to_gui = |u: f64, v: f64| {
         let (ix, iy) = shown.view.image_xy(u, v);
@@ -2614,7 +2595,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
                 name = format!("{name} ({:.0} m)", wp.distance_to([p.x, p.y, p.z]));
             }
             // Under the pin's shadow (WaypointOverlay.draw).
-            let tw = game.native_text_width(&name);
+            let tw = HudBatch::text_width(&game.gui.atlas, &name);
             let (tx, ty) = (at[0] - tw / 2.0, at[1] + pin_art::SHADOW as f32 + 1.0);
             game.native_fill(batch, [tx - 2.0, ty - 1.0, tw + 4.0, 10.0], 0xA000_0000);
             game.native_text(batch, &name, [tx, ty], 0xFFFFFF, false);
@@ -2647,7 +2628,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         game.native_text(batch, line, [6.0, 6.0 + 10.0 * i as f32], 0xFFFFFF, true);
     }
     let size = [w, h];
-    let list_key = game.native_mod_key(ID, "waypoints", "key.keyboard.u");
+    let list_key = game.mod_key(ID, "waypoints").map(|v|v.0).unwrap_or_else(||"key.keyboard.u".to_owned());
     let list_label = format!("Waypoints ({})", key_letter(&list_key));
     button(game, batch, list_button(size), &list_label, screen.mouse);
     let shown_dimension = viewing.as_deref().unwrap_or(&dimension);
@@ -2670,7 +2651,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
             game.native_text(
                 batch,
                 &line,
-                [(w - game.native_text_width(&line)) / 2.0, y],
+                [(w - HudBatch::text_width(&game.gui.atlas, &line)) / 2.0, y],
                 0xC8C8C8,
                 true,
             );
@@ -2695,7 +2676,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         Panel::Edit(form, _) => draw_editor(game, batch, size, screen.mouse, form, blink),
     }
     if let Some(toast) = toast {
-        let tw = game.native_text_width(&toast);
+        let tw = HudBatch::text_width(&game.gui.atlas, &toast);
         let at = [(w - tw) / 2.0, 26.0];
         game.native_fill(
             batch,
@@ -2759,7 +2740,7 @@ fn pin_under(game: &Game<'_>, s: &State, mouse: [f32; 2]) -> Option<usize> {
 }
 
 fn own_screen(game: &Game<'_>, screen: &NativeScreenView<'_>) -> bool {
-    screen.id == "mod" && game.native_mod_screen() == Some(ID)
+    screen.id == "mod" && game.mod_screen() == Some(ID)
 }
 
 /// The editor for waypoint `index`.
@@ -3070,7 +3051,7 @@ pub(super) fn screen_key(
         return;
     }
     let player_y = game.native_player().map_or(64.0, |p| p.y);
-    let list_key = game.native_mod_key(ID, "waypoints", "key.keyboard.u");
+    let list_key = game.mod_key(ID, "waypoints").map(|v|v.0).unwrap_or_else(||"key.keyboard.u".to_owned());
     let handled = with_state_if(|s| {
         let mut panel = std::mem::take(&mut s.panel);
         let handled = match &mut panel {
@@ -3203,7 +3184,7 @@ pub(super) fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
 
 /// A chat line with a shared waypoint in it gets an [Add] link.
 pub(super) fn chat_received(game: &mut Game<'_>, message: &mut Text) {
-    if !game.native_on(ID) {
+    if !game.on(ID) {
         return;
     }
     let Some(shared) = share::parse(&message.plain()) else {
@@ -3226,7 +3207,7 @@ pub(super) fn chat_received(game: &mut Game<'_>, message: &mut Text) {
             "/{}",
             share::add_command(&shared, y)
         ))),
-        hover: Some(Box::new(Text::literal(hover))),
+        hover: Some(Arc::new(Text::literal(hover))),
         ..Style::default()
     };
     message.push(Text::literal(" "));

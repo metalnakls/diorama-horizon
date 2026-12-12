@@ -1,8 +1,27 @@
-# Standalone workspace for developing and testing the engine without Horizon.
-# horizon-mixins stages only `mixins/diorama/engine` into Horizon's workspace.
-[workspace]
-resolver = "3"
-members = ["mixins/diorama/engine"]
+# Host-independent tests of the map engine. The native package uses the SDK manifest.
+[package]
+name = "diorama-engine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+path = "mixins/diorama/engine/src/lib.rs"
+
+[[example]]
+name = "scene"
+path = "mixins/diorama/engine/examples/scene.rs"
+
+[dependencies]
+lz4_flex = "0.14"
+
+[dev-dependencies]
+png = "0.18"
+
+[features]
+default = ["standalone"]
+standalone = []
 
 [profile.test]
 opt-level = 2

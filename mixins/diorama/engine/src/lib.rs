@@ -14,7 +14,7 @@ pub mod fog;
 pub mod lighting;
 pub mod looks;
 pub mod map_ui;
-pub mod menu;
+// The upstream context menu draft is not yet connected to the screen.
 pub mod night;
 pub mod pin_art;
 pub mod projection;
@@ -30,3 +30,6 @@ pub mod view;
 pub mod waypoint;
 pub mod waypoint_ui;
 pub mod worldkey;
+
+#[cfg(not(any(test, feature = "standalone")))]
+include!("entry.rs");

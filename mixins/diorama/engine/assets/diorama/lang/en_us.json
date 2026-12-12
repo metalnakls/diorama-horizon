@@ -1,0 +1,8 @@
+{
+  "diorama.key.map": "Open the map",
+  "diorama.key.zoom_in": "Zoom the minimap in",
+  "diorama.key.zoom_out": "Zoom the minimap out",
+  "diorama.key.waypoint": "Add a waypoint here",
+  "diorama.key.waypoints": "List your waypoints",
+  "diorama.key.toggle_minimap": "Show or hide the minimap"
+}

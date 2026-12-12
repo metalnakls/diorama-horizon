@@ -1,7 +1,7 @@
 // Letting go ends a drag on the fullscreen map.
 fn diorama_screen_release(
     game: &crate::game::Game<'_>,
-    screen: &horizon_client::mod_api::NativeScreenView<'_>,
+    screen: &mod_api::ScreenView<'_>,
     button: i32,
     canceled: &mut bool,
 ) {

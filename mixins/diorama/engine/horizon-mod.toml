@@ -1,0 +1,117 @@
+id = "diorama"
+name = "Diorama"
+version = "0.1.0"
+description = "Angled minimap, world map and waypoints."
+license = "MIT"
+api = "0.2"
+side = "client"
+capabilities = ["registries"]
+
+[native]
+game = "26.3"
+horizon = "1190c0f348c2ad3f603cdd45a2a977371bb9c133"
+mixins = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0"
+
+[[native.module]]
+id = "runtime"
+file = "crates/horizon-client/src/game.rs"
+name = "diorama"
+source = "src/integration/runtime.rs"
+
+[[native.mixin]]
+id = "frame"
+kind = "HEAD"
+target = "horizon_client::game::extras::Game<'_>::extras_frame"
+helper = "src/integration/frame.rs"
+bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}, {name = "elapsed", ty = "std::time::Duration", value = "elapsed"}]
+
+[[native.mixin]]
+id = "hud"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::render_gui_post::Game<'_>::native_render_gui_post"
+helper = "src/integration/hud.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "draw"}, {name = "corners", ty = "&mut horizon_client::extras_hud::Corners", value = "corners"}]
+
+[[native.mixin]]
+id = "key"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::input_key::Game<'_>::native_input_key"
+helper = "src/integration/key.rs"
+bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}, {name = "key", ty = "&str", value = "key"}, {name = "action", ty = "mod_api::KeyAction", value = "action"}]
+
+[[native.mixin]]
+id = "screen-draw"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_render_post"
+helper = "src/integration/screen_draw.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "batch", ty = "&mut horizon_client::hud::HudBatch", value = "draw"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}]
+
+[[native.mixin]]
+id = "screen-press"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_pressed_pre"
+helper = "src/integration/screen_press.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "button", ty = "i32", value = "button"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "screen-release"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_button_released_pre"
+helper = "src/integration/screen_release.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "button", ty = "i32", value = "button"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "screen-drag"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_dragged_pre"
+helper = "src/integration/screen_drag.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "delta", ty = "[f32; 2]", value = "delta"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "screen-scroll"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_mouse_scrolled_pre"
+helper = "src/integration/screen_scroll.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "scroll", ty = "[f64; 2]", value = "scroll"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "screen-key"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_key_pressed_pre"
+helper = "src/integration/screen_key.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "key", ty = "&str", value = "key"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "screen-char"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_screen_char_typed_pre"
+helper = "src/integration/screen_char.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}, {name = "screen", ty = "&mod_api::ScreenView<'_>", value = "screen"}, {name = "c", ty = "char", value = "c"}, {name = "canceled", ty = "&mut bool", value = "canceled"}]
+
+[[native.mixin]]
+id = "command"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_command"
+helper = "src/integration/command.rs"
+bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}, {name = "command", ty = "&str", value = "command"}, {name = "ran", ty = "&mut bool", value = "ran"}]
+
+[[native.mixin]]
+id = "level-unload"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_client_level_unload"
+helper = "src/integration/level_unload.rs"
+bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}, {name = "dimension", ty = "&str", value = "dimension"}]
+
+[[native.mixin]]
+id = "disconnecting"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::client_services::Game<'_>::native_client_disconnecting"
+helper = "src/integration/disconnecting.rs"
+bindings = [{name = "game", ty = "&crate::game::Game<'_>", value = "self"}]
+
+[[native.mixin]]
+id = "reloaded"
+kind = "HEAD"
+target = "horizon_client::game::native_hooks::base::Game<'_>::native_client_resources_reloaded"
+helper = "src/integration/reloaded.rs"
+bindings = [{name = "game", ty = "&mut crate::game::Game<'_>", value = "&mut *self"}]

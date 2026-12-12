@@ -1,7 +1,7 @@
 // Pressing on the fullscreen map starts a drag.
 fn diorama_screen_press(
     game: &crate::game::Game<'_>,
-    screen: &horizon_client::mod_api::NativeScreenView<'_>,
+    screen: &mod_api::ScreenView<'_>,
     button: i32,
     canceled: &mut bool,
 ) {
