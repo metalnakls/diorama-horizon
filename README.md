@@ -22,3 +22,5 @@ Waypoints appear on the map and optional minimap only. Old world overlay prefere
 Show mobs defaults to off for both maps. The master Radar and item settings still apply. The mob filter leaves all permitted players visible regardless of team.
 
 The map binding opens and closes the fullscreen map. Holding it does not immediately close the map. The waypoint editor keeps typing priority. Movement bindings pan the map. Space recenters it.
+
+Use `/diorama waypoint import` to list old regular pins locally. Append a number to preview the current destination. Use `/diorama waypoint import confirm` within one minute to submit that pin. Reconnecting clears confirmation. Existing names are protected.

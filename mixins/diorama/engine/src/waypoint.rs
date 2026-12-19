@@ -248,6 +248,8 @@ impl Waypoints {
         }));
     }
 
+    pub fn legacy(&self) -> &[Waypoint] { self.legacy.as_deref().unwrap_or_default() }
+
     pub fn shared(&self) -> bool { self.legacy.is_some() }
 
     pub fn path(&self) -> &Path {

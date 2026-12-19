@@ -46,6 +46,7 @@ pub(super) fn joined(game: &Game<'_>) {
     PEER.replace(server::Session::default());
     with_state_if(|s| {
         s.pending = None;
+        s.import_preview = None;
         s.waypoints = None;
         s.waypoints_world = None;
         s.panel = Panel::None;
@@ -571,6 +572,7 @@ struct State {
     /// This world's waypoints, and the world they're for.
     waypoints: Option<Waypoints>,
     pending: Option<(Instant,Option<Waypoint>,Option<Waypoint>)>,
+    import_preview: Option<(Instant, String, Waypoint)>,
     waypoints_world: Option<String>,
     /// The dimension the player is in.
     dimension: String,
@@ -619,6 +621,7 @@ impl State {
             last_tick: None,
             waypoints: None,
             pending: None,
+            import_preview: None,
             waypoints_world: None,
             dimension: String::new(),
             dead: false,
@@ -3225,6 +3228,39 @@ pub(super) fn command(game: &mut Game<'_>, command: &str, ran: &mut bool) {
     }
     *ran = true;
     let player_y = game.native_player().map_or(64, |p| p.y.floor() as i32);
+    if let Some(action) = command.strip_prefix("diorama waypoint import") {
+        let world = world_key(game);
+        let lines = with_state(game, |s| {
+            let previous = s.import_preview.take();
+            let Some(ws) = s.waypoints.as_ref().filter(|w| w.shared()) else {
+                return vec!["Join the destination server first.".to_owned()];
+            };
+            if s.waypoints_world.as_ref() != Some(&world) || !PEER.with_borrow(|p| p.terrain.is_some()) {
+                return vec!["Wait for the Diorama server handshake.".to_owned()];
+            }
+            let action = action.trim();
+            if action == "confirm" {
+                if let Some((start,key,pin)) = previous
+                    && start.elapsed() < Duration::from_secs(60) && key == world
+                    && ws.legacy().contains(&pin) && pin.kind == waypoint::Kind::Manual {
+                    return vec![s.request(None,Some(pin))];
+                }
+                return vec!["Preview a pin again before confirming.".to_owned()];
+            }
+            if let Some(w) = action.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
+                .and_then(|i| ws.legacy().get(i)).cloned() {
+                let message = format!("Share {} at {} {} {} in {} with everyone in the current world on {}? Use /diorama waypoint import confirm within 60 seconds.",
+                    w.name,w.x,w.y,w.z,w.dimension,world.trim_start_matches("mp_"));
+                s.import_preview = Some((Instant::now(),world,w));
+                return vec![message];
+            }
+            let mut lines = vec![format!("{} old pins. Preview with /diorama waypoint import <number>",ws.legacy().len())];
+            lines.extend(ws.legacy().iter().enumerate().map(|(i,w)|format!("{}. {} ({})",i+1,w.name,w.dimension)));
+            lines
+        });
+        for line in lines { game.native_chat(&line); }
+        return;
+    }
     let line = if command == "diorama waypoint list" {
         with_state(game, |s| {
             s.panel = Panel::List { scroll: 0 };
@@ -3310,6 +3346,7 @@ pub(super) fn disconnecting(_game: &Game<'_>) {
     PEER.replace(server::Session::default());
     with_state_if(|s| {
         s.pending = None;
+        s.import_preview = None;
         s.waypoints = None;
         s.waypoints_world = None;
         s.panel = Panel::None;
