@@ -46,6 +46,8 @@ pub(super) fn joined(game: &Game<'_>) {
     PEER.replace(server::Session::default());
     with_state_if(|s| {
         s.pending = None;
+        s.recovery = None;
+        s.recovery_checked = false;
         s.import_preview = None;
         s.waypoints = None;
         s.waypoints_world = None;
@@ -572,6 +574,8 @@ struct State {
     /// This world's waypoints, and the world they're for.
     waypoints: Option<Waypoints>,
     pending: Option<(Instant,Option<Waypoint>,Option<Waypoint>)>,
+    recovery: Option<diorama_engine::recovery::Recovery>,
+    recovery_checked: bool,
     import_preview: Option<(Instant, String, Waypoint)>,
     waypoints_world: Option<String>,
     /// The dimension the player is in.
@@ -621,6 +625,8 @@ impl State {
             last_tick: None,
             waypoints: None,
             pending: None,
+            recovery: None,
+            recovery_checked: false,
             import_preview: None,
             waypoints_world: None,
             dimension: String::new(),
@@ -991,11 +997,32 @@ fn tick(game: &mut Game<'_>) {
             s.waypoints = Some(Waypoints::load(
                 data.join("maps").join(&world).join("waypoints.txt"),
             ));
+            s.recovery = None;
+            s.recovery_checked = false;
             s.waypoints_world = Some(world.clone());
             s.dead = dead;
         }
         if game.remote.is_some() && game.integrated.is_none() {
-            PEER.with_borrow(|peer| s.sync_pins(&peer.pins));
+            PEER.with_borrow(|peer| {
+                s.sync_pins(&peer.pins);
+                if peer.terrain.is_none() { return; }
+                if !s.recovery_checked {
+                    s.recovery_checked = true;
+                    if let (Some(ws), Some(remote)) = (&s.waypoints, &game.remote) {
+                        s.recovery = diorama_engine::recovery::Recovery::load(ws, &remote.session.address);
+                    }
+                }
+                if s.pending.is_none() && let Some(job) = &mut s.recovery {
+                    match job.next(&peer.pins) {
+                        Ok(Some(w)) => { s.request(None, Some(w)); }
+                        Ok(None) => {}
+                        Err(message) => {
+                            s.recovery = None;
+                            s.toast = Some((message.into(), Instant::now()));
+                        }
+                    }
+                }
+            });
         }
         s.dimension.clone_from(&dimension);
         // A pin where the player fell, as the death screen comes up.
@@ -3354,6 +3381,8 @@ pub(super) fn disconnecting(_game: &Game<'_>) {
     PEER.replace(server::Session::default());
     with_state_if(|s| {
         s.pending = None;
+        s.recovery = None;
+        s.recovery_checked = false;
         s.import_preview = None;
         s.waypoints = None;
         s.waypoints_world = None;
