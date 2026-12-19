@@ -10,3 +10,5 @@ description = "Diorama's tilted map engine: tile baker, tile store and composito
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 lz4_flex = "=0.14.2"
+
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs"] }

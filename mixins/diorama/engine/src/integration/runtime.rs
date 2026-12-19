@@ -1092,6 +1092,7 @@ fn tick(game: &mut Game<'_>) {
         }
     });
     track_chunks(game, [player.x, player.y, player.z]);
+    with_state(game, |s| share_land(game,s,Instant::now()));
     let now = Instant::now();
     with_state(game, |s| {
         let Some(session) = s.session.as_mut() else {
@@ -3403,5 +3404,66 @@ mod tests {
         assert_eq!(clock_text(ClockFormat::Only12h, 18_000), "12:00 AM");
         assert_eq!(clock_text(ClockFormat::Day12h, 6_000), "Day 1, 12:00 PM");
         assert_eq!(clock_text(ClockFormat::Only12h, 13_500), "07:30 PM");
+    }
+}
+
+fn shared_snapshot(game:&Game<'_>, key:(i32,i32), data:&[u8], low:i32, high:i32)->Option<ChunkSnapshot>{
+    use horizon_core::nbt::{Tag,Limits,read_named};
+    let raw=server::land::inflate(data)?;
+    let (root,len)=read_named(&raw,Limits{max_bytes:2097152,max_nodes:70000,max_depth:24}).ok()?;
+    if len!=raw.len(){return None}
+    let Tag::Compound(root)=root.tag else{return None};
+    if root.get(&"xPos".into())!=Some(&Tag::Int(key.0))||root.get(&"zPos".into())!=Some(&Tag::Int(key.1)){return None}
+    let Tag::List(parts)=root.get(&"sections".into())? else{return None};
+    if parts.len()>64 || !(1..=64).contains(&(high-low)){return None}
+    let registry=game.pack.context.assets.registry;
+    let air=registry.default_state("minecraft:air")?.0;
+    let mut sections:Vec<_>=(low..high).map(|_|Section{blocks:Blocks::from_ids(&[air;4096]),light:Light::Uniform(240)}).collect();
+    let mut populated=false;
+    for part in parts{
+        let Tag::Compound(sec)=part else{return None};
+        let Some(Tag::Compound(states))=sec.get(&"block_states".into()) else{continue};
+        let Tag::Byte(y)=sec.get(&"Y".into())? else{return None};
+        let Some(section)=sections.get_mut((i32::from(*y)-low) as usize) else{continue};
+        let Tag::List(list)=states.get(&"palette".into())? else{return None};
+        if list.is_empty() || list.len()>4096{return None}
+        let ids:Vec<u32>=list.iter().map(|t|registry.saved_state_id(t).map_or(air,|id|id.0)).collect();
+        let mut blocks=[ids[0];4096];
+        if ids.len()>1{
+            let Tag::LongArray(words)=states.get(&"data".into())? else{return None};
+            let bits=((ids.len()-1).ilog2() as usize+1).max(4);
+            let per=64/bits;
+            for (i,b) in blocks.iter_mut().enumerate(){
+                let ix=(*words.get(i/per)? as u64 >> ((i%per)*bits)) & ((1<<bits)-1);
+                *b=*ids.get(ix as usize)?;
+            }
+        }
+        populated=true;
+        section.blocks=Blocks::from_ids(&blocks);
+    }
+    populated.then(||ChunkSnapshot::new(key.0,key.1,low,sections,Arc::new(ColumnTints::plains()),|id|id==air))
+}
+
+fn share_land(game:&Game<'_>,s:&mut State,now:Instant){
+    if game.integrated.is_some() || game.remote.is_none() || s.viewing.is_some(){return}
+    let Some(shown)=s.shown.filter(|v|v.fullscreen) else{return};
+    let Some(session)=s.session.as_mut() else{return};
+    let (x,z)=session.projection().world_at(shown.view.center_u,shown.view.center_v,64.);
+    let center=((x.floor() as i32)>>4,(z.floor() as i32)>>4);
+    let dim=game.dim.id();
+    let (request,chunk)=PEER.with_borrow_mut(|p|{
+        if !matches!(p.terrain,Some((true,_,_)))||!p.visible(dim){return (None,None)}
+        (p.land.request(dim,center,|k|game.world.chunks.contains_key(&k)),p.land.take(dim))
+    });
+    if let Some(data)=request{
+        game.send(horizon_protocol::packets::play::Serverbound::CustomPayload(
+            horizon_protocol::packets::custom_payload::CustomPayload{channel:server::CHANNEL.into(),data}));
+    }
+    if let Some((key,data))=chunk && !game.world.chunks.contains_key(&key)
+        && let Some(snap)=shared_snapshot(game,key,&data,session.chunks().min_y()>>4,session.chunks().max_y()>>4){
+        session.chunk_loaded(Arc::new(snap),now);
+        if let Some(old)=PEER.with_borrow_mut(|p|p.land.remember(key)) && !game.world.chunks.contains_key(&old){
+            session.chunk_unloaded(old.0,old.1);
+        }
     }
 }

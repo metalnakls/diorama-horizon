@@ -1,5 +1,7 @@
 //! Clientbound Diorama v0.13 messages. Only the server determines which
 //! distant players and operator waypoints are visible. Never persist either.
+#[path="land.rs"]
+pub mod land;
 use crate::waypoint::{Kind, Waypoint};
 use std::collections::HashSet;
 
@@ -13,6 +15,7 @@ pub struct Restrictions {
 }
 #[derive(Default)]
 pub struct Session {
+    pub land: land::Land,
     pub restrictions: Restrictions,
     pub players: Vec<(u128, String, [i32; 3])>,
     pub pins: Vec<Waypoint>,
@@ -96,6 +99,7 @@ impl Session {
                 }
                 self.terrain = (version == 2).then_some((enabled == 1, land, rate));
             }
+            3 => self.land.receive(&mut input)?,
             5 => {
                 let text = input.utf(65535)?;
                 if !input.0.is_empty() {
