@@ -13,7 +13,7 @@ Run `cargo test --locked --lib` for the standalone engine. The local port uses t
 
 ### Java server integration
 
-The join and packet hooks in `src/integration` announce `diorama:share` only in multiplayer. `src/server.rs` reads version 2 settings, server restrictions, distant players and operator pins. The server decides which players to share. Remote positions are filtered by dimension and UUID, then replaced on each complete update and cleared on disconnect. Operators' pins remain separate from local waypoint files.
+The join and packet hooks in `src/integration` announce `diorama:share` only in multiplayer. `src/server.rs` reads version 2 settings, server restrictions, distant players and operator pins. The server decides which players to share. Remote positions are filtered by dimension and UUID, then replaced on each complete update and cleared on disconnect. The server owns multiplayer pins. Both maps use Diorama’s live list. Operators edit through positioned server commands. A rename waits for the replacement pin before removing the unchanged original. Death markers and legacy files stay local. Verify two clients, rejected writes and reconnects.
 
 The current map bakes full chunks seen by the client. Shared terrain requests, shared drawings and importing a Distant Horizons database are still pending. A cave fog restriction selects the surface view until the exploration mask is supported.
 

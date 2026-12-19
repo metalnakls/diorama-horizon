@@ -211,6 +211,7 @@ fn unescape(s: &str) -> String {
 pub struct Waypoints {
     path: PathBuf,
     list: Vec<Waypoint>,
+    legacy: Option<Vec<Waypoint>>,
 }
 
 impl Waypoints {
@@ -223,8 +224,31 @@ impl Waypoints {
             .filter(|text| text.lines().next() == Some(HEADER))
             .map(|text| text.lines().skip(1).filter_map(Waypoint::parse).collect())
             .unwrap_or_default();
-        Waypoints { path, list }
+        Waypoints { path, list, legacy: None }
     }
+
+    /// Keep pre-sync pins recoverable without importing them into an unknown world.
+    pub fn remote(&mut self, pins: &[Waypoint]) {
+        if self.legacy.is_none() {
+            self.legacy = Some(self.list.iter().filter(|w| w.kind == Kind::Manual).cloned().collect());
+        }
+        // Preserve client display preferences and identity while the server's data is unchanged.
+        let manual = self.list.iter().filter(|w| w.kind == Kind::Manual);
+        if manual.clone().count() == pins.len() && manual.zip(pins).all(|(a,b)| crate::server::same(a,b)) {
+            return;
+        }
+        let mut current = std::collections::HashMap::new();
+        self.list.retain(|w| {
+            if w.kind != Kind::Manual { return true; }
+            current.insert(w.name.clone(), w.clone());
+            false
+        });
+        self.list.extend(pins.iter().map(|pin| {
+            current.remove(&pin.name).filter(|old| crate::server::same(old,pin)).unwrap_or_else(||pin.clone())
+        }));
+    }
+
+    pub fn shared(&self) -> bool { self.legacy.is_some() }
 
     pub fn path(&self) -> &Path {
         &self.path
@@ -306,6 +330,7 @@ impl Waypoints {
     pub fn edit(&mut self, index: usize, edit: impl FnOnce(&mut Waypoint)) -> std::io::Result<()> {
         if let Some(w) = self.list.get_mut(index) {
             edit(w);
+            if w.kind == Kind::Manual && self.legacy.is_some() { return Ok(()); }
             return self.save();
         }
         Ok(())
@@ -316,7 +341,8 @@ impl Waypoints {
     pub fn save(&self) -> std::io::Result<()> {
         let mut text = String::from(HEADER);
         text.push('\n');
-        for w in self.list.iter().filter(|w| w.kind != Kind::Temporary) {
+        for w in self.legacy.iter().flatten().chain(self.list.iter().filter(|w|
+            w.kind != Kind::Temporary && !(self.shared() && w.kind == Kind::Manual))) {
             text.push_str(&w.line());
             text.push('\n');
         }
@@ -383,6 +409,20 @@ mod tests {
         std::env::temp_dir()
             .join(format!("diorama-waypoints-{name}-{}", std::process::id()))
             .join("waypoints.txt")
+    }
+
+    #[test]
+    fn remote_keeps_deaths_and_quarantines_legacy_pins() {
+        let local = Waypoint::new("local", [0;3], "minecraft:overworld", 0);
+        let mut death = local.clone();
+        death.kind = Kind::Death;
+        let mut ws = Waypoints { path: PathBuf::new(), list: vec![local.clone(),death.clone()], legacy: None };
+        let shared = Waypoint::new("shared", [1;3], "minecraft:overworld", 0);
+        ws.remote(&[shared.clone()]);
+        assert_eq!(ws.all(), &[death.clone(),shared]);
+        ws.remote(&[]);
+        assert_eq!(ws.all(), &[death]);
+        assert_eq!(ws.legacy.unwrap(), vec![local]);
     }
 
     #[test]

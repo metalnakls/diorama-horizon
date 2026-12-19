@@ -1,6 +1,6 @@
 //! Clientbound Diorama v0.13 messages. Only the server determines which
 //! distant players and operator waypoints are visible. Never persist either.
-use crate::waypoint::Waypoint;
+use crate::waypoint::{Kind, Waypoint};
 use std::collections::HashSet;
 
 pub const CHANNEL: &str = "diorama:share";
@@ -163,6 +163,12 @@ impl Session {
                 if kind == 6 {
                     self.players = players
                 } else {
+                    // Two pins in one packet can otherwise receive identical timestamps.
+                    let mut stamp = self.pins.iter().map(|p| p.created).max().unwrap_or_default();
+                    for pin in &mut pins {
+                        stamp = pin.created.max(stamp.saturating_add(1));
+                        pin.created = stamp;
+                    }
                     self.pins = pins
                 }
             }
@@ -171,6 +177,57 @@ impl Session {
         Some(())
     }
 }
+/// Operator edits use the server command source position. Only send a rename's
+/// removal after the server echoes the requested destination and the unchanged original.
+pub fn command(old: Option<&Waypoint>, new: Option<&Waypoint>, pins: &[Waypoint]) -> Result<String, &'static str> {
+    for w in old.into_iter().chain(new) {
+        if w.kind != Kind::Manual || w.name.trim().is_empty() || w.name.trim() != w.name
+            || w.name.chars().any(char::is_control) || w.name.encode_utf16().count() > 48 {
+            return Err("Invalid shared waypoint name");
+        }
+    }
+    if let Some(before) = old && !pins.iter().any(|w| same(w, before)) {
+        return Err("Waypoint changed. Reopen the map.");
+    }
+    let Some(w) = new else {
+        return Ok(format!("/diorama-server waypoint remove {}", old.ok_or("Missing waypoint")?.name));
+    };
+    if pins.iter().any(|p| p.name.to_lowercase() == w.name.to_lowercase()
+        && !old.is_some_and(|o| o.name == w.name && same(o,p))) {
+        return Err("Waypoint name already in use");
+    }
+    if w.dimension.is_empty() || !w.dimension.bytes().all(|c| c.is_ascii_lowercase()
+        || c.is_ascii_digit() || b"_:/.-".contains(&c)) || w.x.unsigned_abs() > 30_000_000
+        || w.z.unsigned_abs() > 30_000_000 || w.y.unsigned_abs() > 20_000 {
+        return Err("Invalid waypoint position");
+    }
+    Ok(format!("/execute in {} positioned {} {} {} run diorama-server waypoint add {}",
+               w.dimension,w.x,w.y,w.z,w.name))
+}
+
+pub fn same(a: &Waypoint,b: &Waypoint) -> bool {
+    a.name == b.name && a.dimension == b.dimension && [a.x,a.y,a.z] == [b.x,b.y,b.z]
+}
+
+#[cfg(test)]
+mod edits {
+    use super::*;
+    #[test]
+    fn server_edits() {
+        let mut w = Waypoint::new("One", [-9,64,3], "minecraft:the_nether", 0);
+        let pins = vec![w.clone()];
+        assert!(command(None, Some(&w), &pins).is_err());
+        w.name = "Two words".into();
+        assert_eq!(command(Some(&pins[0]), Some(&w), &pins).unwrap(),
+            "/execute in minecraft:the_nether positioned -9 64 3 run diorama-server waypoint add Two words");
+        assert!(command(Some(&w),None,&pins).is_err());
+        w.dimension = "overworld run say hello".into();
+        assert!(command(None,Some(&w),&pins).is_err());
+        w.kind = Kind::Death;
+        assert!(command(Some(&w),None,&[w.clone()]).is_err());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

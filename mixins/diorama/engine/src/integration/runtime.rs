@@ -44,6 +44,13 @@ thread_local! {
 
 pub(super) fn joined(game: &Game<'_>) {
     PEER.replace(server::Session::default());
+    with_state_if(|s| {
+        s.pending = None;
+        s.waypoints = None;
+        s.waypoints_world = None;
+        s.panel = Panel::None;
+        s.outbox.clear();
+    });
     if game.on(ID) && game.remote.is_some() && game.integrated.is_none() {
         game.send(horizon_protocol::packets::play::Serverbound::CustomPayload(
             horizon_protocol::packets::custom_payload::CustomPayload {
@@ -62,12 +69,14 @@ fn visible(dimension: &str) -> bool {
     PEER.with_borrow(|p| p.visible(dimension))
 }
 
-fn server_pins(dimension: &str, mut local: Vec<(usize,Waypoint)>) -> Vec<(usize,Waypoint)> {
-    PEER.with_borrow(|peer| {
-        local.extend(peer.pins.iter().filter(|w| w.dimension == dimension)
-            .enumerate().map(|(i,w)| (usize::MAX - i, w.clone())));
-    });
-    local
+#[cfg(mcr_mod = "dhmaps")]
+pub(super) fn live_pins(game: &Game<'_>) -> Vec<([f64;3],u32,String,usize,u64)> {
+    with_state_if(|s| {
+        if s.waypoints_world.as_ref() != Some(&world_key(game)) { return Vec::new(); }
+        s.waypoints.as_ref().map_or_else(Vec::new, |ws| ws.shown_in(game.dim.id())
+            .map(|(i,w)| ([w.x as f64 + 0.5,w.y as f64,w.z as f64 + 0.5],w.color,w.name.clone(),i,w.created))
+            .collect())
+    }).unwrap_or_default()
 }
 
 pub(super) const ID: &str = "diorama";
@@ -561,6 +570,7 @@ struct State {
     last_tick: Option<Instant>,
     /// This world's waypoints, and the world they're for.
     waypoints: Option<Waypoints>,
+    pending: Option<(Instant,Option<Waypoint>,Option<Waypoint>)>,
     waypoints_world: Option<String>,
     /// The dimension the player is in.
     dimension: String,
@@ -608,6 +618,7 @@ impl State {
             open_map: false,
             last_tick: None,
             waypoints: None,
+            pending: None,
             waypoints_world: None,
             dimension: String::new(),
             dead: false,
@@ -638,20 +649,56 @@ impl State {
     /// The waypoints shown in the dimension the fullscreen map shows.
     fn map_pins(&self) -> Vec<(usize, Waypoint)> {
         let dimension = self.map_dimension();
-        server_pins(dimension, self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
+        self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
             ws.shown_in(dimension)
                 .map(|(i, w)| (i, w.clone()))
                 .collect()
-        }))
+        })
     }
 
     /// The waypoints shown in the player's dimension, with their indices.
     fn pins(&self) -> Vec<(usize, Waypoint)> {
-        server_pins(&self.dimension, self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
+        self.waypoints.as_ref().map_or_else(Vec::new, |ws| {
             ws.shown_in(&self.dimension)
                 .map(|(i, w)| (i, w.clone()))
                 .collect()
-        }))
+        })
+    }
+
+    fn request(&mut self, old: Option<Waypoint>, new: Option<Waypoint>) -> String {
+        if self.pending.is_some() { return "Waiting for server confirmation".into(); }
+        let result = PEER.with_borrow(|peer| server::command(old.as_ref(),new.as_ref(),&peer.pins));
+        match result {
+            Err(message) => message.into(),
+            Ok(command) => {
+                self.pending = Some((Instant::now(),old,new));
+                self.outbox.push(Outgoing::Chat(command));
+                "Waiting for server confirmation".into()
+            }
+        }
+    }
+
+    fn sync_pins(&mut self, pins: &[Waypoint]) {
+        if let Some(ws) = &mut self.waypoints { ws.remote(pins); }
+        let Some((start,old,new)) = self.pending.as_ref() else { return };
+        let message = if start.elapsed() >= Duration::from_secs(10) {
+            "Server did not confirm the change"
+        } else if let Some(w) = new {
+            if !pins.iter().any(|p| server::same(p,w)) { return; }
+            if let Some(before) = old && before.name != w.name {
+                let before = before.clone();
+                self.pending = None;
+                let line = self.request(Some(before),None);
+                self.toast = Some((line,Instant::now()));
+                return;
+            }
+            "Shared waypoint saved"
+        } else {
+            if old.as_ref().is_some_and(|o| pins.iter().any(|p| p.name == o.name)) { return; }
+            "Shared waypoint removed"
+        };
+        self.pending = None;
+        self.toast = Some((message.into(),Instant::now()));
     }
 
     /// Adds a waypoint; the line to tell the player.
@@ -659,6 +706,7 @@ impl State {
         let Some(ws) = self.waypoints.as_mut() else {
             return "Diorama: no world to add a waypoint to".to_owned();
         };
+        if ws.shared() && w.kind == waypoint::Kind::Manual { return self.request(None,Some(w)); }
         let line = format!("Added {} at {} {} {}", w.name, w.x, w.y, w.z);
         match ws.add(w) {
             Ok(()) => line,
@@ -941,6 +989,9 @@ fn tick(game: &mut Game<'_>) {
             ));
             s.waypoints_world = Some(world.clone());
             s.dead = dead;
+        }
+        if game.remote.is_some() && game.integrated.is_none() {
+            PEER.with_borrow(|peer| s.sync_pins(&peer.pins));
         }
         s.dimension.clone_from(&dimension);
         // A pin where the player fell, as the death screen comes up.
@@ -2847,6 +2898,8 @@ fn editor_button(s: &mut State, form: &mut Form, created: u64, b: Button) -> Opt
         s.toast = Some(("That waypoint is gone".to_owned(), Instant::now()));
         return Some(Panel::List { scroll: 0 });
     };
+    let shared = s.waypoints.as_ref()?.shared() && edited.kind == waypoint::Kind::Manual;
+    let original = edited.clone();
     let applied = form.apply(&mut edited);
     match b {
         Button::Visible => {
@@ -2854,6 +2907,11 @@ fn editor_button(s: &mut State, form: &mut Form, created: u64, b: Button) -> Opt
             None
         }
         Button::Cancel => Some(Panel::List { scroll: 0 }),
+        Button::Delete if shared => {
+            let line = s.request(Some(original),None);
+            s.toast = Some((line,Instant::now()));
+            Some(Panel::List { scroll: 0 })
+        }
         Button::Delete => {
             let line = match s.waypoints.as_mut()?.remove(index) {
                 Ok(Some(w)) => format!("Removed {}", w.name),
@@ -2867,21 +2925,24 @@ fn editor_button(s: &mut State, form: &mut Form, created: u64, b: Button) -> Opt
             form.error = applied.err();
             None
         }
+        Button::Save if shared => {
+            if let Some(ws) = &mut s.waypoints {
+                let _ = ws.edit(index, |w| {
+                    w.color = edited.color;
+                    w.visible = edited.visible;
+                    w.initials.clone_from(&edited.initials);
+                });
+            }
+            if server::same(&original,&edited) { return Some(Panel::List { scroll: 0 }); }
+            let line = s.request(Some(original),Some(edited));
+            s.toast = Some((line,Instant::now()));
+            Some(Panel::List { scroll: 0 })
+        }
         Button::Save => {
             if let Err(e) = s.waypoints.as_mut()?.edit(index, |w| *w = edited) {
                 s.toast = Some((format!("Couldn't save: {e}"), Instant::now()));
             }
             Some(Panel::List { scroll: 0 })
-        }
-        Button::Share => {
-            match share::format(&edited) {
-                Some(line) => {
-                    s.outbox.push(Outgoing::Chat(line));
-                    s.toast = Some(("Shared in chat".to_owned(), Instant::now()));
-                }
-                None => form.error = Some("Too long to share in chat"),
-            }
-            None
         }
         Button::Teleport => {
             if PEER.with_borrow(|p|p.restrictions.no_teleport) {
@@ -2927,6 +2988,11 @@ fn right_click(
     player_y: Option<f64>,
 ) -> Option<String> {
     if let Some(index) = pin_under(game, s, mouse) {
+        let ws = s.waypoints.as_ref()?;
+        let pin = ws.all().get(index)?.clone();
+        if ws.shared() && pin.kind == waypoint::Kind::Manual {
+            return Some(s.request(Some(pin),None));
+        }
         return Some(match s.waypoints.as_mut()?.remove(index) {
             Ok(Some(w)) => format!("Removed {}", w.name),
             Ok(None) => return None,
@@ -3242,6 +3308,13 @@ pub(super) fn level_unload(_game: &mut Game<'_>, _dimension: &str) {
 
 pub(super) fn disconnecting(_game: &Game<'_>) {
     PEER.replace(server::Session::default());
+    with_state_if(|s| {
+        s.pending = None;
+        s.waypoints = None;
+        s.waypoints_world = None;
+        s.panel = Panel::None;
+        s.outbox.clear();
+    });
     with_state_if(State::end_session);
 }
 

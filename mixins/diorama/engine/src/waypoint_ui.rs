@@ -106,7 +106,6 @@ impl Form {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Button {
     Visible,
-    Share,
     Teleport,
     Delete,
     Save,
@@ -118,7 +117,6 @@ impl Button {
         match self {
             Button::Visible if visible => "Shown",
             Button::Visible => "Hidden",
-            Button::Share => "Share in chat",
             Button::Teleport => "Teleport",
             Button::Delete => "Delete",
             Button::Save => "Save",
@@ -148,7 +146,7 @@ pub struct EditorLayout {
     pub labels: [[f32; 2]; 5],
     pub fields: [Rect; 5],
     pub swatches: [Rect; 16],
-    pub buttons: [(Button, Rect); 6],
+    pub buttons: [(Button, Rect); 5],
     /// Where the reason a save was refused goes.
     pub error: [f32; 2],
 }
@@ -203,7 +201,6 @@ pub fn editor_layout(size: [f32; 2]) -> EditorLayout {
         swatches,
         buttons: [
             (Button::Visible, button(0.0, 0.0)),
-            (Button::Share, button(1.0, 0.0)),
             (Button::Teleport, button(0.0, 1.0)),
             (Button::Delete, button(1.0, 1.0)),
             (Button::Save, button(0.0, 2.0)),
