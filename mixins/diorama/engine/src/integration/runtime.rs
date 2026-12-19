@@ -669,6 +669,7 @@ impl State {
     }
 
     fn request(&mut self, old: Option<Waypoint>, new: Option<Waypoint>) -> String {
+        if !PEER.with_borrow(|p|p.terrain.is_some()) { return "Shared waypoints require a Diorama server".into(); }
         if self.pending.is_some() { return "Waiting for server confirmation".into(); }
         let result = PEER.with_borrow(|peer| server::command(old.as_ref(),new.as_ref(),&peer.pins));
         match result {
@@ -3456,15 +3457,36 @@ fn shared_snapshot(game:&Game<'_>, key:(i32,i32), data:&[u8], low:i32, high:i32)
     populated.then(||ChunkSnapshot::new(key.0,key.1,low,sections,Arc::new(ColumnTints::plains()),|id|id==air))
 }
 
+#[cfg(mcr_mod = "dhmaps")]
+pub(super) fn with_land<T>(game:&Game<'_>, f:impl FnOnce(&std::collections::HashMap<(i32,i32), Box<[(i32,u32);256]>>)->T)->Option<T>{
+    if !game.on(ID) || game.integrated.is_some() || game.remote.is_none() || game.mod_screen()!=Some("dhmaps"){return None}
+    PEER.with_borrow(|p|{
+        let dim=game.dim.id();
+        if !matches!(p.terrain,Some((true,_,_)))||!p.visible(dim){return None}
+        p.land.surfaces(dim).map(f)
+    })
+}
+
 fn share_land(game:&Game<'_>,s:&mut State,now:Instant){
-    if game.integrated.is_some() || game.remote.is_none() || s.viewing.is_some(){return}
-    let Some(shown)=s.shown.filter(|v|v.fullscreen) else{return};
+    if game.integrated.is_some() || game.remote.is_none(){return}
     let Some(session)=s.session.as_mut() else{return};
-    let (x,z)=session.projection().world_at(shown.view.center_u,shown.view.center_v,64.);
+    let (x,z)=match game.mod_screen(){
+        #[cfg(mcr_mod="dhmaps")]
+        Some("dhmaps") if game.on("dhmaps") => {
+            let Some(center)=super::dhmaps::terrain_center() else{return};
+            center
+        }
+        Some(ID) if s.viewing.is_none()=>{
+            let Some(shown)=s.shown.filter(|v|v.fullscreen) else{return};
+            session.projection().world_at(shown.view.center_u,shown.view.center_v,64.)
+        }
+        _=>return
+    };
     let center=((x.floor() as i32)>>4,(z.floor() as i32)>>4);
     let dim=game.dim.id();
     let (request,chunk)=PEER.with_borrow_mut(|p|{
         if !matches!(p.terrain,Some((true,_,_)))||!p.visible(dim){return (None,None)}
+        p.land.forget_live(|k|game.world.chunks.contains_key(&k));
         (p.land.request(dim,center,|k|game.world.chunks.contains_key(&k)),p.land.take(dim))
     });
     if let Some(data)=request{
@@ -3473,8 +3495,10 @@ fn share_land(game:&Game<'_>,s:&mut State,now:Instant){
     }
     if let Some((key,data))=chunk && !game.world.chunks.contains_key(&key)
         && let Some(snap)=shared_snapshot(game,key,&data,session.chunks().min_y()>>4,session.chunks().max_y()>>4){
+        let Some(looks)=session.looks() else{return};
+        let surface=server::land::surface(&snap,looks,session.chunks().roof());
         session.chunk_loaded(Arc::new(snap),now);
-        if let Some(old)=PEER.with_borrow_mut(|p|p.land.remember(key)) && !game.world.chunks.contains_key(&old){
+        if let Some(old)=PEER.with_borrow_mut(|p|p.land.remember(key,surface)) && !game.world.chunks.contains_key(&old){
             session.chunk_unloaded(old.0,old.1);
         }
     }

@@ -1,6 +1,41 @@
 use super::Input;
+use crate::chunk::ChunkSnapshot;
+use crate::looks::{BlockLooks, Kind, TintKind};
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
+
+// The height is the top face, in world coordinates. Zero alpha denotes a void column.
+pub type Surface = [(i32, u32); 256];
+pub fn surface(chunk: &ChunkSnapshot, looks: &BlockLooks, roof: Option<i32>) -> Box<Surface> {
+    let top = roof.map_or(chunk.top_y, |y| y.min(chunk.top_y));
+    Box::new(std::array::from_fn(|i| {
+        for y in (chunk.min_y()..top).rev() {
+            let id = chunk.state((i % 16) as i32, y, (i / 16) as i32, 0);
+            if matches!(looks.kind(id), Kind::Air | Kind::Plant) {
+                continue;
+            }
+            let j = id as usize;
+            let tint = match looks.tint[j] {
+                TintKind::None => looks.constant_tint[j].unwrap_or(0xffffff),
+                TintKind::Grass => chunk.tints.grass[i],
+                TintKind::Foliage => chunk.tints.foliage[i],
+                TintKind::DryFoliage => chunk.tints.dry_foliage[i],
+                TintKind::Water => chunk.tints.water[i],
+            };
+            let w = looks.top_tint_weight[j];
+            let channel = |shift: u32| {
+                let c = |v: u32| ((v >> shift) & 255) as f32;
+                (c(looks.top[j]) * (1. - w) + c(looks.top_tinted[j]) * c(tint) * w / 255.).round()
+                    as u32
+            };
+            return (
+                y + 1,
+                0xff000000 | channel(16) | (channel(8) << 8) | (channel(0) << 16),
+            );
+        }
+        (0, 0)
+    }))
+}
 type Key = (i32, i32);
 #[derive(Default)]
 pub struct Land {
@@ -9,6 +44,7 @@ pub struct Land {
     next: Option<Instant>,
     ready: VecDeque<(Key, Vec<u8>)>,
     held: VecDeque<Key>,
+    surfaces: HashMap<Key, Box<Surface>>,
 }
 pub fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
     use std::io::Read;
@@ -96,10 +132,21 @@ impl Land {
         }
         self.ready.pop_front()
     }
-    pub fn remember(&mut self, key: Key) -> Option<Key> {
+    pub fn surfaces(&self, dim: &str) -> Option<&HashMap<Key, Box<Surface>>> {
+        (self.dimension == dim).then_some(&self.surfaces)
+    }
+    pub fn forget_live(&mut self, known: impl Fn(Key) -> bool) {
+        self.held.retain(|&key| !known(key));
+        self.surfaces.retain(|&key, _| !known(key));
+    }
+    pub fn remember(&mut self, key: Key, surface: Box<Surface>) -> Option<Key> {
+        self.held.retain(|&old| old != key);
+        self.surfaces.insert(key, surface);
         self.held.push_back(key);
         if self.held.len() > 192 {
-            self.held.pop_front()
+            let old = self.held.pop_front()?;
+            self.surfaces.remove(&old);
+            Some(old)
         } else {
             None
         }
@@ -139,4 +186,45 @@ fn accepts_only_requested_chunks_in_this_dimension() {
     let (key, body) = land.take("x").unwrap();
     assert_eq!(key, (-9, 1));
     assert_eq!(inflate(&body).unwrap(), b"payload");
+}
+
+#[test]
+fn shared_surface_lifetime() {
+    let mut land = Land::default();
+    land.request("a", (0, 0), |_| true);
+    for i in 0..193 {
+        land.remember((i, 0), Box::new([(67, 0xff008800); 256]));
+    }
+    assert_eq!(land.surfaces("a").unwrap().len(), 192);
+    assert!(!land.surfaces("a").unwrap().contains_key(&(0, 0)));
+    assert!(land.surfaces("b").is_none());
+    land.forget_live(|k| k == (2, 0));
+    assert!(!land.surfaces("a").unwrap().contains_key(&(2, 0)));
+    land.request("b", (0, 0), |_| true);
+    assert!(land.surfaces("b").unwrap().is_empty());
+}
+
+#[test]
+fn orbit_surface_uses_top_faces_and_leaves_void_empty() {
+    use crate::chunk::{Blocks, ColumnTints, Light, Section};
+    let mut ids = [0; 4096];
+    ids[1] = 1;
+    ids[(7 << 8) + 1] = 1;
+    ids[(10 << 8) + 1] = 6;
+    let chunk = ChunkSnapshot::new(
+        -1,
+        0,
+        -1,
+        vec![Section {
+            blocks: Blocks::from_ids(&ids),
+            light: Light::Uniform(240),
+        }],
+        std::sync::Arc::new(ColumnTints::plains()),
+        |id| id == 0,
+    );
+    let looks = crate::looks::tests::test_looks();
+    let map = surface(&chunk, &looks, None);
+    assert_eq!(map[0], (0, 0));
+    assert_eq!(map[1], (-8, 0xff7f7f7f));
+    assert_eq!(surface(&chunk, &looks, Some(-10))[1].0, -15);
 }

@@ -26,3 +26,5 @@ The map binding opens and closes the fullscreen map. Holding it does not immedia
 Use `/diorama waypoint import` to list old regular pins locally. Append a number to preview the current destination. Use `/diorama waypoint import confirm` within one minute to submit that pin. Reconnecting clears confirmation. Existing names are protected.
 
 Fullscreen terrain fills the physical window. Controls use the safe GUI. Map input converts back to the terrain coordinate system. F3 debug text stays hidden while the full map is open and returns with the previous setting on close.
+
+DHMaps shares the dedicated-server session and supplies its orbit center when active. Only the server’s allowed snapshots are exposed. A live client chunk supersedes a shared tile. Pin commands wait for a compatible server handshake. The dedicated server stores operator pins in the world root in `diorama-web-markers.json`. Local files keep death markers and preexisting pins for confirmed import.
