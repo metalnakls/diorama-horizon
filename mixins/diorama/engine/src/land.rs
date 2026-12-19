@@ -116,3 +116,27 @@ fn scoped_requests() {
     land.request("y", (100, 100), |_| true);
     assert!(land.pending.is_empty());
 }
+
+#[test]
+fn accepts_only_requested_chunks_in_this_dimension() {
+    use std::io::Write;
+    let mut land = Land::default();
+    land.request("x", (-9, 1), |_| false).unwrap();
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(b"payload").unwrap();
+    let data = encoder.finish().unwrap();
+    let mut msg = vec![0, 1, b'x'];
+    for v in [-9i32, 1, 7, data.len() as i32] {
+        msg.extend(v.to_be_bytes());
+    }
+    msg.extend(data);
+    assert!(land.receive(&mut Input(&msg[..msg.len() - 1])).is_none());
+    let mut other = msg.clone();
+    other[2] = b'y';
+    assert!(land.receive(&mut Input(&other)).is_none());
+    land.receive(&mut Input(&msg)).unwrap();
+    assert!(land.take("y").is_none());
+    let (key, body) = land.take("x").unwrap();
+    assert_eq!(key, (-9, 1));
+    assert_eq!(inflate(&body).unwrap(), b"payload");
+}
