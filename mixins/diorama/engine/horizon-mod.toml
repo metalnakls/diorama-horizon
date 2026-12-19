@@ -147,6 +147,6 @@ bindings = [{ name = "visible", ty = "bool", value = "$value" }, { name = "game"
 [[native.mixin]]
 id = "common_channels"
 kind = "HEAD"
-target = "horizon_client::net::common_play_channels"
+target = "horizon_client_lib::net::common_play_channels"
 helper = "src/integration/common_channels.rs"
 bindings = [{name="channels", ty="&mut Vec<String>", value="channels"}]
