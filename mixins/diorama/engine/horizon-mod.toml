@@ -136,3 +136,10 @@ kind = "HEAD"
 target = "horizon_client::game::native_hooks::base::Game<'_>::native_setting_changed"
 helper = "src/integration/settings.rs"
 bindings = [{name="game", ty="&crate::game::Game<'_>", value="&*self"}, {name="mod_id", ty="&str", value="mod_id"}]
+
+[[native.mixin]]
+id = "fullscreen_debug"
+kind = "RETURN"
+target = "horizon_client::game::debug_options::Game<'_>::debug_overlay_visible"
+helper = "src/integration/debug.rs"
+bindings = [{ name = "visible", ty = "bool", value = "$value" }, { name = "game", ty = "&crate::game::Game<'_>", value = "self" }]

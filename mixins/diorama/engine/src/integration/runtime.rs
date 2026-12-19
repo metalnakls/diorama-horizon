@@ -2477,11 +2477,17 @@ fn draw_editor(
 }
 
 /// The fullscreen map, drawn over its screen.
+fn map_mouse(game:&Game<'_>,at:[f32;2])->[f32;2] {
+    let Some((scale,size,screen))=gui(game) else{return at};
+    diorama_engine::map_space::point(at,size,screen,scale,game.gui_safe_insets())
+}
+
 pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &NativeScreenView<'_>) {
     if screen.id != "mod" || game.mod_screen() != Some(ID) {
         return;
     }
     let (w, h) = (batch.width, batch.height);
+    let pointer=map_mouse(game,screen.mouse);
     let backdrop=batch.vertices.len();
     game.native_fill(batch, [0.0, 0.0, w, h], 0xFF0E_1014);
     batch.keep_window_space(backdrop);
@@ -2493,8 +2499,8 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         let under = shown.zip(session).and_then(|(sh, se)| {
             let img = [sh.view.width as f32, sh.view.height as f32];
             let (u, v) = sh.view.map_uv(
-                f64::from(screen.mouse[0] * img[0] / sh.gui[0]),
-                f64::from(screen.mouse[1] * img[1] / sh.gui[1]),
+                f64::from(pointer[0] * img[0] / sh.gui[0]),
+                f64::from(pointer[1] * img[1] / sh.gui[1]),
             );
             se.block_at(u, v, sh.view.layer)
         });
@@ -2555,6 +2561,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         return;
     };
     let img = [shown.view.width as f32, shown.view.height as f32];
+    let terrain_start=batch.vertices.len();
     game.native_sprite(
         batch,
         IMAGE_SPRITE,
@@ -2612,7 +2619,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         let placed = screen_pins(&shown, &proj, pins);
         let hovered = placed
             .iter()
-            .rposition(|(_, wp, at)| on_map && pin_hit(game, wp, *at, screen.mouse));
+            .rposition(|(_, wp, at)| on_map && pin_hit(game, wp, *at, pointer));
         for (i, (_, wp, at)) in placed.iter().enumerate() {
             if Some(i) != hovered {
                 draw_pin(game, batch, wp, *at, pin_art::LARGE, None);
@@ -2635,6 +2642,7 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         let at = to_gui(proj.u(p.x, p.z), proj.v(p.x, p.y, p.z));
         arrow(game, batch, at, p.yaw, &proj, 6.0, settings.arrow_colour);
     }
+    batch.keep_window_space(terrain_start);
     // What's under the pointer: the block the map shows there, else the ground at the player's height.
     let mut lines = vec![if let Some(d) = &viewing {
         format!("{} (saved map)", dimension_name(d))
@@ -2647,8 +2655,8 @@ pub(super) fn screen_draw(game: &Game<'_>, batch: &mut HudBatch, screen: &Native
         lines.push(format!("{x} {y} {z}"));
     } else if let (Some(proj), Some(p)) = (projection, player.as_ref()) {
         let (u, v) = shown.view.map_uv(
-            f64::from(screen.mouse[0] * img[0] / w),
-            f64::from(screen.mouse[1] * img[1] / h),
+            f64::from(pointer[0] * img[0] / w),
+            f64::from(pointer[1] * img[1] / h),
         );
         let (x, z) = proj.world_at(u, v, p.y.floor());
         lines.push(format!("{} ~ {}", x.floor() as i64, z.floor() as i64));
@@ -2850,15 +2858,15 @@ pub(super) fn screen_press(
                 0 if wui::inside(dimension_button(size), mouse) => switch_dimension(s),
                 0 => {
                     s.map.dragging = true;
-                    s.press = Some((mouse, false));
+                    s.press = Some((map_mouse(game,mouse), false));
                 }
                 1 => {
-                    if let Some(line) = right_click(game, s, mouse, player.map(|p| p[1])) {
+                    if let Some(line) = right_click(game, s, map_mouse(game,mouse), player.map(|p| p[1])) {
                         s.toast = Some((line, Instant::now()));
                     }
                 }
                 2 => {
-                    if let Some(at) = map_block(s, mouse, player.map(|p| p[1])) {
+                    if let Some(at) = map_block(s, map_mouse(game,mouse), player.map(|p| p[1])) {
                         let mut w = Waypoint::new("Temporary", at, s.map_dimension(), 0xFFFF_FFFF);
                         w.kind = waypoint::Kind::Temporary;
                         w.initials = "T".to_owned();
@@ -3020,7 +3028,7 @@ pub(super) fn screen_release(
             // A click on a pin, not a drag, opens its editor.
             if let Some((_, false)) = s.press.take()
                 && matches!(s.panel, Panel::None)
-                && let Some(i) = pin_under(game, s, screen.mouse)
+                && let Some(i) = pin_under(game, s, map_mouse(game,screen.mouse))
                 && let Some(p) = editor(s, i)
             {
                 s.panel = p;
@@ -3042,10 +3050,14 @@ pub(super) fn screen_drag(
     with_state_if(|s| {
         if s.map.dragging && matches!(s.panel, Panel::None) {
             if let Some((from, moved)) = &mut s.press {
-                let (dx, dy) = (screen.mouse[0] - from[0], screen.mouse[1] - from[1]);
+                let at=map_mouse(game,screen.mouse);
+                let (dx, dy) = (at[0] - from[0], at[1] - from[1]);
                 *moved |= dx * dx + dy * dy > 9.0;
             }
             s.map.follow = false;
+            let origin=map_mouse(game,[0.,0.]);
+            let end=map_mouse(game,delta);
+            let delta=[end[0]-origin[0],end[1]-origin[1]];
             s.map.center.0 -= f64::from(delta[0]) / s.map.zoom;
             s.map.center.1 -= f64::from(delta[1]) / s.map.zoom;
         }
@@ -3077,8 +3089,8 @@ pub(super) fn screen_scroll(
             let after = (before * 1.25f64.powf(scroll[1])).clamp(MAP_MIN_ZOOM, MAP_MAX_ZOOM);
             // Keep the point under the pointer where it is.
             let (mx, my) = (
-                f64::from(screen.mouse[0] - gui_size[0] / 2.0),
-                f64::from(screen.mouse[1] - gui_size[1] / 2.0),
+                f64::from(map_mouse(game,screen.mouse)[0] - gui_size[0] / 2.0),
+                f64::from(map_mouse(game,screen.mouse)[1] - gui_size[1] / 2.0),
             );
             s.map.center.0 += mx / before - mx / after;
             s.map.center.1 += my / before - my / after;

@@ -36,3 +36,4 @@ pub mod worldkey;
 include!("entry.rs");
 
 pub mod server;
+pub mod map_space;
