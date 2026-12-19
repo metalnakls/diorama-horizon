@@ -9,7 +9,7 @@ capabilities = ["registries"]
 
 [native]
 game = "26.3"
-horizon = "bf464bba60f2544154f0e28877639941b3f64bd4"
+horizon = "bc1a144114008780a45596aee61880bbedf95a84"
 mixins = "4b21053b491513f3991272cca1898e39889de06c"
 
 [[native.module]]
@@ -143,3 +143,10 @@ kind = "RETURN"
 target = "horizon_client::game::debug_options::Game<'_>::debug_overlay_visible"
 helper = "src/integration/debug.rs"
 bindings = [{ name = "visible", ty = "bool", value = "$value" }, { name = "game", ty = "&crate::game::Game<'_>", value = "self" }]
+
+[[native.mixin]]
+id = "common_channels"
+kind = "HEAD"
+target = "horizon_client::net::common_play_channels"
+helper = "src/integration/common_channels.rs"
+bindings = [{name="channels", ty="&mut Vec<String>", value="channels"}]
