@@ -294,6 +294,9 @@ impl Waypoints {
 
     /// Adds a waypoint and saves. A death pin pushes out the oldest past [`DEATHS_KEPT`].
     pub fn add(&mut self, waypoint: Waypoint) -> std::io::Result<()> {
+        if self.shared() && waypoint.kind == Kind::Manual {
+            return Err(std::io::Error::other("Only the server may add a world waypoint"));
+        }
         let death = waypoint.kind == Kind::Death;
         self.list.push(waypoint);
         if death {
@@ -324,6 +327,9 @@ impl Waypoints {
         if index >= self.list.len() {
             return Ok(None);
         }
+        if self.shared() && self.list[index].kind == Kind::Manual {
+            return Err(std::io::Error::other("Only the server may remove a world waypoint"));
+        }
         let w = self.list.remove(index);
         self.save().map(|()| Some(w))
     }
@@ -331,16 +337,25 @@ impl Waypoints {
     /// Changes waypoint `index` with `edit` and saves.
     pub fn edit(&mut self, index: usize, edit: impl FnOnce(&mut Waypoint)) -> std::io::Result<()> {
         if let Some(w) = self.list.get_mut(index) {
-            edit(w);
-            if w.kind == Kind::Manual && self.legacy.is_some() { return Ok(()); }
+            if self.legacy.is_some() {
+                let mut changed = w.clone();
+                edit(&mut changed);
+                if changed.kind != w.kind || (w.kind == Kind::Manual &&
+                    (!crate::server::same(w, &changed) || w.created != changed.created)) {
+                    return Err(std::io::Error::other("Only the server may change a world waypoint"));
+                }
+                *w = changed;
+                if w.kind == Kind::Manual { return Ok(()); }
+            } else {
+                edit(w);
+            }
             return self.save();
         }
         Ok(())
     }
 
-    /// Writes every waypoint but the temporary ones, beside the file then over it, so a crash
-    /// never leaves half a list.
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Legacy pins stay available for explicit import. Server pins are session-only here.
+    fn local_contents(&self) -> String {
         let mut text = String::from(HEADER);
         text.push('\n');
         for w in self.legacy.iter().flatten().chain(self.list.iter().filter(|w|
@@ -348,6 +363,11 @@ impl Waypoints {
             text.push_str(&w.line());
             text.push('\n');
         }
+        text
+    }
+
+    pub fn save(&self) -> std::io::Result<()> {
+        let text = self.local_contents();
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -411,6 +431,20 @@ mod tests {
         std::env::temp_dir()
             .join(format!("diorama-waypoints-{name}-{}", std::process::id()))
             .join("waypoints.txt")
+    }
+
+    #[test]
+    fn remote_pins_are_server_owned() {
+        let pin=Waypoint::new("ServerOnly", [7,80,-3], "minecraft:overworld",0);
+        let mut ws=Waypoints {path:PathBuf::new(),list:vec![],legacy:None};
+        ws.remote(std::slice::from_ref(&pin));
+        assert!(ws.add(pin.clone()).is_err());
+        assert!(ws.edit(0,|p|p.x=42).is_err());
+        assert!(ws.remove(0).is_err());
+        assert_eq!(ws.all(), &[pin]);
+        assert!(!ws.local_contents().contains("ServerOnly"));
+        ws.remote(&[]);
+        assert!(ws.is_empty());
     }
 
     #[test]
