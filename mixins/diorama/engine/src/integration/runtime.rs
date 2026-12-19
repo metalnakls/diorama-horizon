@@ -1274,13 +1274,7 @@ fn convert(
         }
         let light = match &s.light {
             horizon_client::chunk::Light::Uniform(v) => Light::Uniform(*v),
-            horizon_client::chunk::Light::Sky(layer, block) => {
-                Light::Sky(Arc::new(**layer), *block)
-            }
-            horizon_client::chunk::Light::Block(layer, sky) => {
-                Light::Block(Arc::new(**layer), *sky)
-            }
-            horizon_client::chunk::Light::Full(all) => Light::Full(Arc::new(**all)),
+            other => Light::Full(Arc::new(std::array::from_fn(|i| other.get(i)))),
         };
         sections.push(Section {
             blocks: Blocks::from_ids(&ids),
