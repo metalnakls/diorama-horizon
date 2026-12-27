@@ -37,13 +37,20 @@ pub fn surface(chunk: &ChunkSnapshot, looks: &BlockLooks, roof: Option<i32>) -> 
     }))
 }
 type Key = (i32, i32);
+const RADIUS: i32 = 8;
+const WINDOW: usize = (2 * RADIUS + 1).pow(2) as usize;
+
+fn distance(a: Key, b: Key) -> u32 {
+    a.0.abs_diff(b.0).max(a.1.abs_diff(b.1))
+}
+
 #[derive(Default)]
 pub struct Land {
     dimension: String,
     pending: HashMap<Key, Instant>,
     next: Option<Instant>,
     ready: VecDeque<(Key, Vec<u8>)>,
-    held: VecDeque<Key>,
+    center: Key,
     surfaces: HashMap<Key, Box<Surface>>,
 }
 pub fn inflate(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -71,13 +78,15 @@ impl Land {
                 ..Default::default()
             };
         }
+        self.center = center;
         let now = Instant::now();
         if self.next.is_some_and(|t| t > now) {
             return None;
         }
         self.next = Some(now + Duration::from_millis(500));
-        self.pending.retain(|_, t| *t > now);
-        if self.pending.len() >= 256 || self.ready.len() >= 8 {
+        self.pending
+            .retain(|&key, t| *t > now && distance(key, center) <= RADIUS as u32);
+        if self.ready.len() >= 8 {
             return None;
         }
         let mut out = vec![3];
@@ -85,14 +94,18 @@ impl Land {
         out.extend(dim.as_bytes());
         out.extend([1, 0, 0]);
         let n = out.len() - 1;
-        for r in 0i32..=8 {
+        for r in 0i32..=RADIUS {
             for dx in -r..=r {
                 for dz in -r..=r {
                     if dx.abs().max(dz.abs()) != r {
                         continue;
                     }
                     let key = (center.0.checked_add(dx)?, center.1.checked_add(dz)?);
-                    if self.pending.contains_key(&key) || known(key) || self.held.contains(&key) {
+                    if self.pending.contains_key(&key)
+                        || known(key)
+                        || self.surfaces.contains_key(&key)
+                        || self.ready.iter().any(|(k, _)| *k == key)
+                    {
                         continue;
                     }
                     self.pending.insert(key, now + Duration::from_secs(30));
@@ -122,6 +135,8 @@ impl Land {
             return None;
         }
         if len > 0 && stamp != 0 {
+            // Only missing or unanswered requests need a retry delay.
+            self.pending.remove(&key);
             self.ready.push_back((key, i.0.to_vec()));
         }
         Some(())
@@ -136,15 +151,17 @@ impl Land {
         (self.dimension == dim).then_some(&self.surfaces)
     }
     pub fn forget_live(&mut self, known: impl Fn(Key) -> bool) {
-        self.held.retain(|&key| !known(key));
         self.surfaces.retain(|&key, _| !known(key));
     }
     pub fn remember(&mut self, key: Key, surface: Box<Surface>) -> Option<Key> {
-        self.held.retain(|&old| old != key);
         self.surfaces.insert(key, surface);
-        self.held.push_back(key);
-        if self.held.len() > 192 {
-            let old = self.held.pop_front()?;
+        // All 17×17 tiles can be remote. When panning, retire a tile outside
+        // the new window even if a delayed response just inserted it.
+        if self.surfaces.len() > WINDOW {
+            let old = *self
+                .surfaces
+                .keys()
+                .max_by_key(|&&k| distance(k, self.center))?;
             self.surfaces.remove(&old);
             Some(old)
         } else {
@@ -185,6 +202,7 @@ fn accepts_only_requested_chunks_in_this_dimension() {
     assert!(land.take("y").is_none());
     let (key, body) = land.take("x").unwrap();
     assert_eq!(key, (-9, 1));
+    assert!(!land.pending.contains_key(&key));
     assert_eq!(inflate(&body).unwrap(), b"payload");
 }
 
@@ -192,11 +210,20 @@ fn accepts_only_requested_chunks_in_this_dimension() {
 fn shared_surface_lifetime() {
     let mut land = Land::default();
     land.request("a", (0, 0), |_| true);
-    for i in 0..193 {
-        land.remember((i, 0), Box::new([(67, 0xff008800); 256]));
+    let flat = || Box::new([(67, 0xff008800); 256]);
+    for x in -RADIUS..=RADIUS {
+        for z in -RADIUS..=RADIUS {
+            assert!(land.remember((x, z), flat()).is_none());
+        }
     }
-    assert_eq!(land.surfaces("a").unwrap().len(), 192);
-    assert!(!land.surfaces("a").unwrap().contains_key(&(0, 0)));
+    assert_eq!(land.surfaces("a").unwrap().len(), 289);
+    land.request("a", (1, 0), |_| false);
+    for z in -RADIUS..=RADIUS {
+        assert_eq!(land.remember((9, z), flat()).unwrap().0, -8);
+    }
+    assert_eq!(land.remember((-8, 0), flat()), Some((-8, 0)));
+    assert_eq!(land.surfaces("a").unwrap().len(), 289);
+    assert!(land.surfaces("a").unwrap().contains_key(&(0, 0)));
     assert!(land.surfaces("b").is_none());
     land.forget_live(|k| k == (2, 0));
     assert!(!land.surfaces("a").unwrap().contains_key(&(2, 0)));

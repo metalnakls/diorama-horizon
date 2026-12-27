@@ -3515,7 +3515,15 @@ fn share_land(game:&Game<'_>,s:&mut State,now:Instant){
     let dim=game.dim.id();
     let (request,chunk)=PEER.with_borrow_mut(|p|{
         if !matches!(p.terrain,Some((true,_,_)))||!p.visible(dim){return (None,None)}
-        p.land.forget_live(|k|game.world.chunks.contains_key(&k));
+        // Receiving block data does not mean its mesh has reached the GPU.
+        // Use the same completion signal as Horizon's far terrain handoff.
+        if p.land.surfaces(dim).is_some_and(|tiles| {
+            tiles.keys().any(|key| game.world.chunks.contains_key(key))
+        }) && let Some(renderer) = game.renderer.as_ref() {
+            let ready: std::collections::HashSet<_> = renderer.lod_detail_columns()
+                .filter(|key| game.world.chunks.contains_key(key)).collect();
+            p.land.forget_live(|key| ready.contains(&key));
+        }
         (p.land.request(dim,center,|k|game.world.chunks.contains_key(&k)),p.land.take(dim))
     });
     if let Some(data)=request{
